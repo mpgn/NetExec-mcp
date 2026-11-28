@@ -703,7 +703,10 @@ def register(mcp, get_config) -> None:
 
         Surfaces `EXECUTE AS` / IMPERSONATE grants -- a common MSSQL privilege-escalation
         path (e.g. impersonate a sysadmin login). Includes a structured `impersonation`
-        list: `{host, principal}` per impersonable login.
+        list: `{host, principal, grantee}` per grant, where `grantee` can impersonate
+        `principal` (`any login`: every login; `principal_id N`: an unnamed login;
+        grantee `public`: every login). As sysadmin it lists every login's grants, not
+        only this one's. nxc before d893036f gives no `grantee`.
         """
         result = await _mssql_module(
             get_config, "enum_impersonate", targets, offensive=False, port=port,

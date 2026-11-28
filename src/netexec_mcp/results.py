@@ -1587,17 +1587,31 @@ def parse_ldap_query(text: str) -> list[dict]:
 _DASH_ITEM_RE = re.compile(r"^-\s+(?P<item>.+?)\s*$")
 
 
+# nxc d893036f (PR #1540) prints one IMPERSONATE grant per line, `  - <grantee> can impersonate: <target>`,
+# for every grant the session can see (all of them as sysadmin). <target> is a login, `any login` (IMPERSONATE
+# ANY LOGIN) or `principal_id N` (a login the session cannot see). Before, each line held a single name: the
+# GRANTOR of a grant, often `sa`. The first " can impersonate: " splits the line, as nxc's f-string wrote it.
+_IMPERSONATE_GRANT_RE = re.compile(r"^(?P<grantee>.+?) can impersonate: (?P<target>.+)$")
+
+
 def parse_mssql_impersonate(text: str) -> list[dict]:
-    """Parse `nxc mssql -M enum_impersonate` into `{host, principal}` — the logins the
-    current session can impersonate (listed as `  - <user>` under
-    'Users with impersonation rights:')."""
+    """Parse `nxc mssql -M enum_impersonate` into `{host, principal}` rows, listed as `  - <item>`
+    under 'Users with impersonation rights:'. Since nxc d893036f, `principal` is the login that can
+    be impersonated and `grantee` the one that holds the grant (as sysadmin every grant shows, not
+    only the session's own). An older nxc printed one name per grant, taken from its grantor: those
+    rows keep that name as `principal`, with no `grantee` key."""
     rows: list[dict] = []
     for raw in (text or "").splitlines():
         m = _LINE_RE.match(raw.rstrip())
         if not m:
             continue
         item = _DASH_ITEM_RE.match(m["message"].strip())
-        if item:
+        if not item:
+            continue
+        grant = _IMPERSONATE_GRANT_RE.match(item["item"])
+        if grant:
+            rows.append({"host": m["host"], "principal": grant["target"], "grantee": grant["grantee"]})
+        else:
             rows.append({"host": m["host"], "principal": item["item"]})
     return rows
 
