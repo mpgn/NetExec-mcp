@@ -1,7 +1,7 @@
 {
   "_source": "scripts/gen_module_catalog.py: `nxc <proto> -L` over DEFAULT_PROTOCOLS",
-  "nxc_version": "1.5.1 - Yippie-Ki-Yay - 3999b0ab - 1294",
-  "generated": "2026-11-27",
+  "nxc_version": "1.5.1 - Yippie-Ki-Yay - d893036f - 1302",
+  "generated": "2026-11-28",
   "protocols": [
     "smb",
     "ldap",
