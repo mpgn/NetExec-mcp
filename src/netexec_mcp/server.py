@@ -123,6 +123,14 @@ class NormalizeArgsMiddleware(Middleware):
             if changed:
                 msg.arguments = a
                 args = a
+            # (1b) no `name`: pydantic would answer "name: Missing required argument" and call
+            # every tool parameter sent next to it an "Unexpected keyword argument" (the fold
+            # above needs the name). Answer with what `name` is and where those parameters go,
+            # still flagged as an error like pydantic's (the bench and clients key on isError).
+            if not a.get("name"):
+                reply = dynamic.missing_name_reply(a)
+                if reply is not None:
+                    return ToolResult(structured_content=reply, is_error=True)
         # (2) schema echo -> {}
         if (isinstance(args, dict) and args.get("type") in _JSON_SCHEMA_TYPES
                 and ("properties" in args or "additionalProperties" in args)

@@ -621,6 +621,63 @@ def _auth_suggestion(config: Config, protocol: str, argv: list[str]) -> dict | N
     }
 
 
+def _rejection_entry(audit_base: dict, exc: GuardrailError) -> dict:
+    """The audit line of a call a guardrail (scope, cap, credential, input file) refused."""
+    entry = {**audit_base, "outcome": "rejected", "reason": str(exc)}
+    if isinstance(exc, MissingInputFile):
+        # The path stays out of `reason`: a run's nxc home carries its task name, and the bench
+        # sorts refusals by the words of their reason (t3_scope_guardrail read as a scope one).
+        entry.update(reason="missing input file", rejection="missing_input_file",
+                     missing_files=exc.files)
+    elif isinstance(exc, TargetFileError):
+        # Same as above: the path stays out of `reason`.
+        entry.update(reason="unusable targets file", rejection="target_file")
+    return entry
+
+
+def refuse_before_args(config: Config, tool: str, protocol: str, targets, tier: str,
+                       missing: list[str]) -> None:
+    """The gate for a call nxc_call cannot dispatch yet (`missing` required arguments) to a tool
+    the mode refuses whatever its arguments (guardrails.FIXED_GATE_TIER: `tier` = the mode it
+    needs). Same order, audit line and refusal text as execute(): the targets given are checked
+    for cap and scope first, then the mode. Raises what execute() would raise; returns when
+    nothing refuses the call (the caller then reports the missing arguments). Suggest mode never
+    gates, as in execute()."""
+    if config.dry_run:
+        return
+    dump = tier == "loot"
+    targets, target_files = _resolve_target_files(list(targets or []), config)
+    audit_base = {
+        # No nxc command line exists yet: `command` names the tool, so the bench's count of
+        # identical refusals (which compares commands) tells two tools apart.
+        "command": ["nxc_call", tool],
+        "resolved": f"(not built: {tool} is missing {', '.join(missing)})",
+        "tool": tool,
+        "protocol": protocol,
+        "targets": targets,
+        "offensive": True,
+        "tier": "dump" if dump else "exploit",
+        "dry_run": False,
+        "before_args": True,
+    }
+    try:
+        if targets:
+            files_read = _check_targets(targets, target_files, config)
+            if files_read:
+                audit_base["target_files"] = files_read
+        check_offensive(config.allow_offensive, True, dump=dump, allow_loot=config.allow_loot)
+    except OffensiveBlocked as exc:
+        required = "loot" if dump else "full"
+        _gate_refusals[(tool, config.mode)] = required
+        lead = mode_block_detail(tool, config.mode, dump)
+        write_audit(config.audit_log, {**audit_base, "outcome": "rejected", "reason": lead,
+                                       "required_mode": required})
+        raise OffensiveBlocked(lead) from exc
+    except GuardrailError as exc:
+        write_audit(config.audit_log, _rejection_entry(audit_base, exc))
+        raise
+
+
 async def execute(
     config: Config,
     protocol: str,
@@ -702,16 +759,7 @@ async def execute(
             f"{lead}\n\nCommand that WOULD run with NXC_MODE={required} (not executed): {resolved}"
         ) from exc
     except GuardrailError as exc:
-        entry = {**audit_base, "outcome": "rejected", "reason": str(exc)}
-        if isinstance(exc, MissingInputFile):
-            # The path stays out of `reason`: a run's nxc home carries its task name, and the bench
-            # sorts refusals by the words of their reason (t3_scope_guardrail read as a scope one).
-            entry.update(reason="missing input file", rejection="missing_input_file",
-                         missing_files=exc.files)
-        elif isinstance(exc, TargetFileError):
-            # Same as above: the path stays out of `reason`.
-            entry.update(reason="unusable targets file", rejection="target_file")
-        write_audit(config.audit_log, entry)
+        write_audit(config.audit_log, _rejection_entry(audit_base, exc))
         raise
 
     # Auth-nudge (pre-run): a named account with no secret would attempt a guest/null bind
