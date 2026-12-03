@@ -269,6 +269,30 @@ _NO_ANALOG_EXACT = frozenset({
 })
 
 
+# Tools the mode gate refuses WHATEVER their arguments, and the mode each one needs. nxc_call
+# reads it to answer an incomplete call with the refusal rather than a "missing argument" error
+# the model would fix for nothing: in the bench of 2026-12-03, qwen looped on "missing command"
+# for smb_exec in loot mode and never saw the refusal that ends the task. A tool whose gate
+# depends on its arguments (smb_coerce_plus) or on the module it runs (nxc_run_module) is not
+# here. tests/test_dynamic_errors.py derives this table from the tools' own code
+# (tests/gate_probe.py) and fails when they differ.
+FIXED_GATE_TIER: dict[str, str] = {
+    **dict.fromkeys((
+        "ftp_cat", "ftp_get", "ftp_put", "ldap_targeted_kerberoast", "mssql_exec",
+        "mssql_put_file", "mssql_query", "nfs_chmod", "nfs_put_file", "nxc_raw_command",
+        "rdp_exec", "smb_delegate", "smb_exec", "smb_put_file", "smb_sccm", "smb_spray",
+        "smb_taskkill", "ssh_exec", "ssh_put_file", "ssh_sudo_check", "winrm_exec",
+        "winrm_put_file", "wmi_exec", "wmi_sccm"), "full"),
+    **dict.fromkeys((
+        "ldap_asreproast", "ldap_gmsa", "ldap_gmsa_decrypt_lsa", "ldap_kerberoast",
+        "mssql_db_hash", "mssql_dpapi", "mssql_get_file", "mssql_lsa", "mssql_sam",
+        "nfs_cat_file", "nfs_get_file", "smb_dpapi", "smb_get_file", "smb_get_folder",
+        "smb_gpp_autologin", "smb_gpp_password", "smb_klist", "smb_lsa", "smb_ntds", "smb_sam",
+        "ssh_get_file", "winrm_dpapi", "winrm_get_file", "winrm_klist", "winrm_lsa", "winrm_sam",
+        "wmi_dpapi", "wmi_get_file", "wmi_lsa", "wmi_ntds", "wmi_sam"), "loot"),
+}
+
+
 def has_no_readonly_analog(tool: str | None) -> bool:
     return bool(tool) and tool in _NO_ANALOG_EXACT
 

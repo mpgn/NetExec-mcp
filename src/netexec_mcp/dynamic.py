@@ -41,7 +41,8 @@ from pydantic import Field
 from fastmcp.server.middleware import Middleware
 
 from .config import DEFAULT_PROTOCOLS
-from .executor import _folded_args
+from .executor import _folded_args, refuse_before_args
+from .guardrails import FIXED_GATE_TIER, GuardrailError
 
 # Tools that stay visible in dynamic mode: the meta-tools + the health check.
 DYNAMIC_VISIBLE = frozenset(
@@ -863,12 +864,149 @@ def _suggested_call(entry: ToolEntry) -> dict:
         # `targets` is list[str] everywhere, which the model reads as "list of single IPs" and
         # then invents a "subnets not accepted" rule (bughunt/opencode: refused a /24 scope 3x).
         # Spell out that a CIDR/range/hostname is a valid entry so it targets the whole scope.
-        if p == "targets":
-            args[p] = ("<list[str]: IP, CIDR (10.0.0.0/24), range (10.0.0.1-20), or hostname -- "
-                       "a CIDR/range scans every host in it>")
-        else:
-            args[p] = f"<{t}>"
+        args[p] = _placeholder(p, t)
     return {"name": entry.name, "arguments": args}
+
+
+def _placeholder(param: str, typ: str) -> str:
+    if param == "targets":
+        return ("<list[str]: IP, CIDR (10.0.0.0/24), range (10.0.0.1-20), or hostname -- "
+                "a CIDR/range scans every host in it>")
+    return f"<{typ}>"
+
+
+# A value the model copied from a suggested_call without filling it in ("<string>"): treated as
+# absent, so a placeholder never reaches nxc as a command or a filter.
+_PLACEHOLDER_RE = re.compile(r"^\s*<[^<>]+>\s*$")
+
+
+def _is_placeholder(value) -> bool:
+    if isinstance(value, str):
+        return bool(_PLACEHOLDER_RE.match(value))
+    if isinstance(value, list) and value:
+        return all(isinstance(v, str) and _PLACEHOLDER_RE.match(v) for v in value)
+    return False
+
+
+def _absent(value) -> bool:
+    return value is None or value == "" or value == [] or _is_placeholder(value)
+
+
+# Wrong parameter names models send, and the parameter each one means. Applied only when the
+# tool does not take the wrong name and takes the right one, and only in the missing-argument
+# answer (named there, never applied silently). A fixed table on purpose: string similarity
+# maps `host` to kdc_host and `command` to domain on the bench's recorded calls (03/12 review).
+_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
+    "filter": ("ldap_filter",), "search_filter": ("ldap_filter",), "ldapfilter": ("ldap_filter",),
+    "query": ("ldap_filter",),
+    "search_base": ("base_dn",), "base": ("base_dn",), "basedn": ("base_dn",),
+    "cmd": ("command", "query"), "command": ("query",),
+    "target": ("targets",), "host": ("targets",), "hosts": ("targets",), "ip": ("targets",),
+    "username": ("usernames",), "user": ("usernames",), "users": ("usernames",),
+    "password": ("passwords",),
+    "attribute": ("attributes",), "attrs": ("attributes",),
+}
+
+
+def _names(params) -> str:
+    return ", ".join(f"`{p}`" for p in params)
+
+
+def _missing_args_reply(entry: ToolEntry, arguments: dict, dropped: dict, missing: list[str],
+                        repeat: int) -> dict:
+    """The answer to a call that lacks required arguments: about THIS call. It names what is
+    missing, the wrong parameter names it used, and hands back the call itself completed (the
+    model's own values kept, every tool parameter inside `arguments`, only what is missing as a
+    placeholder). The old answer was a generic hint and an empty skeleton: in the bench of
+    2026-12-03, qwen re-sent the identical call after it 4 times out of 10."""
+    props = (entry.parameters or {}).get("properties") or {}
+    renamed: dict[str, str] = {}
+    unknown: list[str] = []
+    for key in [*arguments, *dropped]:
+        if key in props:
+            continue
+        right = next((r for r in _PARAM_ALIASES.get(key, ()) if r in props
+                      and _absent(arguments.get(r)) and r not in renamed.values()), None)
+        if right:
+            renamed[key] = right
+        elif key in arguments:
+            unknown.append(key)
+    call_args: dict = {}
+    for key, value in {**dropped, **arguments}.items():
+        if key in renamed:
+            call_args[renamed[key]] = value
+        elif key in props and not _absent(value):
+            call_args[key] = value
+    sig = _signature(entry)
+    for p in missing:
+        if p not in call_args:
+            call_args[p] = _placeholder(p, sig["required"].get(p, "string"))
+    absent = [p for p in missing if p not in renamed.values()]
+    parts = []
+    if repeat >= 2:
+        parts.append(f"Same error {repeat}x.")
+    if absent:
+        parts.append(f"Your call has no {_names(absent)}, which {entry.name} requires.")
+    for wrong, right in renamed.items():
+        parts.append(f"`{wrong}` is not a parameter of {entry.name}: it is `{right}`.")
+    if unknown:
+        parts.append(f"{_names(unknown)} {'is not a parameter' if len(unknown) == 1 else 'are not parameters'} "
+                     f"of {entry.name}: left out below (its parameters are in `signature`).")
+    parts.append("Send the suggested_call below: it keeps your other values, with every tool "
+                 "parameter inside `arguments`; replace each <...> with a real value.")
+    out = {
+        "error": f"missing required argument(s) for {entry.name!r}: {', '.join(missing)}",
+        "missing": missing,
+        "fix": " ".join(parts),
+        "suggested_call": {"name": entry.name, "arguments": call_args},
+    }
+    if repeat >= 2:
+        out["repeat"] = repeat
+    else:
+        out["signature"] = sig
+    return out
+
+
+# The index of the running server, for answers built outside nxc_call (missing_name_reply).
+_REGISTERED: dict = {}
+
+
+def missing_name_reply(args: dict) -> dict | None:
+    """The answer to an nxc_call without `name`, built by server.NormalizeArgsMiddleware before
+    pydantic rejects it. Pydantic's own text named `name` as missing and every tool parameter
+    sent next to it (ldap_filter, attributes) as an "Unexpected keyword argument": 8 of qwen's 18
+    missing-argument errors on 2026-12-03. None when no dynamic index is registered."""
+    by_name = _REGISTERED.get("by_name")
+    if by_name is None:
+        return None
+    inner = args.get("arguments") if isinstance(args.get("arguments"), dict) else {}
+    sent = {k: v for k, v in args.items() if k not in ("name", "arguments") and not _absent(v)}
+    sent.update({k: v for k, v in inner.items() if not _absent(v)})
+    own = sorted(k for k in sent if k not in NXC_CALL_FIRST_CLASS)
+    fits = sorted(e.name for e in by_name.values()
+                  if own and set(own) <= set((e.parameters or {}).get("properties") or {}))
+    guess = fits[0] if len(fits) == 1 else None
+    if guess:
+        # The guessed tool's other required params, as placeholders (t2_ldap_secret: no targets).
+        sig = _signature(by_name[guess])
+        for p, t in sig["required"].items():
+            if p not in sent:
+                sent[p] = _placeholder(p, t)
+    parts = ["`name` is the tool to run; find it with nxc_find_tool(\"<what you want to do>\")."]
+    if own:
+        parts.append(f"{_names(own)} {'is a parameter' if len(own) == 1 else 'are parameters'} "
+                     "of that tool: they go inside `arguments`, next to `name`.")
+    if guess:
+        parts.append(f"Only {guess} takes {_names(own)}: the call below uses it; check that it "
+                     "is the tool you want.")
+    elif 1 < len(fits) <= 4:
+        parts.append(f"The tools that take {_names(own)}: {', '.join(fits)}.")
+    return {
+        "error": "missing required argument(s) for 'nxc_call': name",
+        "missing": ["name"],
+        "fix": " ".join(parts),
+        "suggested_call": {"name": guess or "<tool name from nxc_find_tool>", "arguments": sent},
+    }
 
 
 def register(mcp, get_config, index) -> None:
@@ -881,6 +1019,7 @@ def register(mcp, get_config, index) -> None:
     # Only TOOL-kind entries are nxc_call dispatch targets / catalog groups. Module entries are
     # searchable (find_tool) and describable, but run via nxc_run_module, not nxc_call dispatch.
     by_name = {e.name: e for e in index if e.kind == "tool"}
+    _REGISTERED["by_name"] = by_name
     # First-wins so describe() agrees with find_tool's first-sorted protocol for a module that
     # several enabled protocols expose under the same name.
     by_module: dict[str, ToolEntry] = {}
@@ -1101,6 +1240,7 @@ def register(mcp, get_config, index) -> None:
             inner = arguments.pop("arguments")
             arguments = {**arguments, **inner}
         _auth_notes = []
+        _dropped: dict = {}           # top-level params the tool does not take (for its aliases)
         for _k, _v in (("targets", targets), ("username", username),
                        ("password", password), ("domain", domain),
                        ("ntlm_hash", ntlm_hash), ("local_auth", local_auth)):
@@ -1109,6 +1249,7 @@ def register(mcp, get_config, index) -> None:
             if _accepts is not None and _k not in _accepts:
                 if _v:
                     _auth_notes.append(f"{_k} ignored: {name} does not take it")
+                    _dropped[_k] = _v
                 continue
             arguments[_k] = _v
         # local_auth + domain is refused by auth.py; a local login has no domain, so drop it.
@@ -1135,46 +1276,6 @@ def register(mcp, get_config, index) -> None:
                          'nxc_run_module(module="<name>", targets=[...]).'),
             }
         entry = by_name[name]
-        missing = [
-            p for p in entry.required
-            if p not in arguments or arguments[p] in (None, "", [])
-        ]
-        if missing:
-            key = (name, tuple(missing))
-            arg_fail["n"] = arg_fail["n"] + 1 if arg_fail["key"] == key else 1
-            arg_fail["key"] = key
-            if arg_fail["n"] >= 2:
-                # Same miss re-sent -> break the superstition loop with a terse imperative
-                # (the model got the full signature on the first miss; repeating it doesn't help).
-                return {
-                    "error": f"missing required argument(s) for {name!r}: {', '.join(missing)}",
-                    "missing": missing,
-                    "suggested_call": _suggested_call(entry),
-                    "repeat": arg_fail["n"],
-                    "hint": (f"Same error {arg_fail['n']}x. Copy `suggested_call` EXACTLY, fill its "
-                             "values, and send THAT -- stop re-sending the same shape."),
-                }
-            # First miss: the recurring small-model failure is calling nxc_call with only a name
-            # (or dropping `targets`/creds), then looping. Hand back the concrete call to make.
-            return {
-                "error": f"missing required argument(s) for {name!r}: {', '.join(missing)}",
-                "missing": missing,
-                "signature": _signature(entry),
-                "suggested_call": _suggested_call(entry),
-                "hint": ('Fill EVERY required param. The common ones (targets/username/password/'
-                         'ntlm_hash/domain/local_auth) may be passed at the top level of nxc_call OR '
-                         'inside `arguments`; '
-                         'every other param goes inside `arguments`. `targets` takes the whole scope '
-                         'in one call (IP, CIDR 10.0.0.0/24, range, or hostname). Nothing is '
-                         'remembered between calls, so pass creds again each time.'),
-            }
-        arg_fail["key"] = None            # args complete -> clear any missing-args streak
-        # Coerce a near-miss into a list for list params (targets='x' -> ['x'], sessions=2 -> [2],
-        # sessions="1,2" -> ["1","2"]), the single most common ValidationError, before pydantic.
-        _props = (entry.parameters or {}).get("properties", {})
-        for _p, _v in list(arguments.items()):
-            if _is_list_param(_props.get(_p)):
-                arguments[_p] = _coerce_list_arg(_v, _props.get(_p))
         folded = _folded_args.get()
 
         def _out(d):
@@ -1192,6 +1293,32 @@ def register(mcp, get_config, index) -> None:
                     "auto-folded into `arguments`. Next time nest ALL tool parameters inside "
                     "`arguments`.")}
             return d
+
+        _props = (entry.parameters or {}).get("properties", {})
+        missing = [p for p in entry.required if _absent(arguments.get(p))]
+        if missing:
+            # A tool the mode refuses whatever its arguments: answer with the refusal (after the
+            # scope check, as execute() does), not with arguments the model would fix for nothing.
+            tier = FIXED_GATE_TIER.get(name)
+            cfg = get_config() if tier else None
+            if cfg is not None:
+                given = arguments.get("targets")
+                given = None if _absent(given) else _coerce_list_arg(given, _props.get("targets"))
+                try:
+                    refuse_before_args(cfg, name, entry.protocol, given, tier, missing)
+                except GuardrailError as exc:
+                    arg_fail["key"] = None
+                    return _out({"error": f"Error calling tool {name!r}: {exc}", "tool": name})
+            key = (name, tuple(missing))
+            arg_fail["n"] = arg_fail["n"] + 1 if arg_fail["key"] == key else 1
+            arg_fail["key"] = key
+            return _out(_missing_args_reply(entry, arguments, _dropped, missing, arg_fail["n"]))
+        arg_fail["key"] = None            # args complete -> clear any missing-args streak
+        # Coerce a near-miss into a list for list params (targets='x' -> ['x'], sessions=2 -> [2],
+        # sessions="1,2" -> ["1","2"]), the single most common ValidationError, before pydantic.
+        for _p, _v in list(arguments.items()):
+            if _is_list_param(_props.get(_p)):
+                arguments[_p] = _coerce_list_arg(_v, _props.get(_p))
 
         # A repeat of an identical call is always re-dispatched: the server cannot tell a loop
         # from a re-check after a state change or a client that lost the first result.
