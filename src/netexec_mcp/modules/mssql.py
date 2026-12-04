@@ -31,6 +31,7 @@ from ..auth import build_auth_flags
 from ..config import download_target, report_download
 from ..executor import execute
 from ..results import (
+    impersonation_next_step,
     parse_lsa_secrets,
     parse_mssql_databases,
     parse_mssql_impersonate,
@@ -717,6 +718,12 @@ def register(mcp, get_config) -> None:
             pem_cert=pem_cert, pem_key=pem_key,
         )
         result["impersonation"] = parse_mssql_impersonate(result["stdout"])
+        # The call that uses a grant, only where mssql_query is allowed (full): elsewhere it
+        # would point at a refused call.
+        if get_config().allow_offensive:
+            step = impersonation_next_step(result["impersonation"])
+            if step:
+                result["next_step"] = step
         return result
 
     @mcp.tool()

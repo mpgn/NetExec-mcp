@@ -1616,6 +1616,47 @@ def parse_mssql_impersonate(text: str) -> list[dict]:
     return rows
 
 
+_PRINCIPAL_ID_RE = re.compile(r"^principal_id \d+$")
+
+
+def impersonation_next_step(rows: list[dict]) -> str | None:
+    """The mssql_query call that acts as a login the grants of `parse_mssql_impersonate` allow,
+    or None when there is nothing to impersonate by name.
+
+    Agents read a grant and then wrote `EXECUTE AS USER` (a database user, not the login), or
+    impersonated in one call and ran their command in the next: nxc opens a new connection per
+    call, so the impersonation is gone by then. Only rows with a `grantee` (nxc d893036f and
+    later) count: an older nxc printed the grantor, which may not be impersonable. `sa` comes
+    first (`any login` covers it), then the other logins in nxc's order; `principal_id N` has
+    no name to impersonate."""
+    targets: list[str] = []
+    for row in rows:
+        if "grantee" not in row:
+            continue
+        name = row["principal"].strip()
+        if not name or _PRINCIPAL_ID_RE.match(name):
+            continue
+        if name.lower() == "any login":
+            name = "sa"
+        if name.lower() not in (t.lower() for t in targets):
+            targets.append(name)
+    if not targets:
+        return None
+    targets.sort(key=lambda t: t.lower() != "sa")
+    login = targets[0]
+    quoted = login.replace("'", "''")
+    text = (
+        f"To act as {login}: call mssql_query with query=\"EXECUTE AS LOGIN = '{quoted}'; "
+        f"SELECT SYSTEM_USER AS login, IS_SRVROLEMEMBER('sysadmin') AS is_sysadmin; REVERT;\". "
+        f"The impersonation lasts only for that one query: to run other T-SQL as {login}, put it "
+        f"between EXECUTE AS LOGIN and REVERT in the same query. Use EXECUTE AS LOGIN (a server "
+        f"login), not EXECUTE AS USER. mssql_exec runs as your own login: it cannot impersonate."
+    )
+    if len(targets) > 1:
+        text += f" Other logins you can impersonate: {', '.join(targets[1:])}."
+    return text
+
+
 def parse_mssql_links(text: str) -> list[dict]:
     """Parse `nxc mssql -M enum_links` into `{host, linked_server}`. Handles both the
     simple form (`  - HOST\\INSTANCE`) and the detailed form (`Linked server: <name>`
