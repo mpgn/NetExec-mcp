@@ -80,8 +80,10 @@ REMOVED_MODULE_NOTES = {
     ),
     "firefox": "removed from nxc, which redirects to the `--dpapi` flag: use `smb_dpapi`.",
     "ntlm_reflection": (
-        "removed from nxc: integrated into the `enum_cve` module, reachable with "
-        'nxc_run_module(module="enum_cve").'
+        # No call syntax: this text is shared by both tool modes, and nxc_run_module is listed
+        # only in static mode.
+        "removed from nxc: integrated into the `enum_cve` module, which the `nxc_run_module` "
+        'tool runs (module="enum_cve", with protocol and targets).'
     ),
 }
 

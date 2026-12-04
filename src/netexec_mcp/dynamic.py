@@ -544,10 +544,14 @@ _MODULE_META = frozenset({"nxc_list_modules", "nxc_search_tools", "nxc_run_modul
 _WEAK_MATCH_SCORE = 20.0     # below the lowest legit tool score (~30 for "check antivirus")
 _MODULE_HINT = (
     'For a specific nxc `-M` module (e.g. ms17-010 or spooler on smb, raisechild on ldap): run it with '
-    'nxc_run_module(protocol="<proto>", module="<name>", targets=[...]), or browse with '
-    'nxc_list_modules(protocol="<proto>"). Modules are protocol-specific -- use the protocol on '
-    'the match, not a guess.'
+    'nxc_call(name="nxc_run_module", arguments={"protocol": "<proto>", "module": "<name>", '
+    '"targets": [...]}), or browse with nxc_call(name="nxc_list_modules", arguments={"protocol": '
+    '"<proto>"}). Modules are protocol-specific -- use the protocol on the match, not a guess.'
 )
+# Every call this module writes for the model is an nxc_call: in dynamic mode nxc_run_module and
+# nxc_list_modules are not listed, so a bare `nxc_run_module(...)` taught qwen3-14b to call them by
+# name, which the client refuses before the server sees it (bench A/B 2026-12-03/04: 25 % of the
+# answers carrying the old hint were followed by such a call, against 13 % without).
 
 # Capabilities nxc does not implement. When a query clearly asks for one, say so instead of
 # handing back the nearest read-only tool (the agent otherwise burns calls on enum_ca/relay_list).
@@ -1273,7 +1277,8 @@ def register(mcp, get_config, index) -> None:
                          '"shares"), then nxc_call it. To VERIFY a credential, just run an smb '
                          'tool (e.g. smb_enum_hosts) with it -- a [+] result means it is valid. '
                          'For a specific nxc -M module (ms17-010, spooler...), use '
-                         'nxc_run_module(module="<name>", targets=[...]).'),
+                         'nxc_call(name="nxc_run_module", arguments={"protocol": "<proto>", '
+                         '"module": "<name>", "targets": [...]}).'),
             }
         entry = by_name[name]
         folded = _folded_args.get()
