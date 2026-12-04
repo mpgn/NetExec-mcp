@@ -1,7 +1,7 @@
 {
   "_source": "scripts/gen_module_catalog.py: `nxc <proto> -L` over DEFAULT_PROTOCOLS",
-  "nxc_version": "1.5.1 - Yippie-Ki-Yay - d893036f - 1302",
-  "generated": "2026-11-28",
+  "nxc_version": "1.5.1 - Yippie-Ki-Yay - f271609f - 1343",
+  "generated": "2026-12-04",
   "protocols": [
     "smb",
     "ldap",
@@ -35,6 +35,7 @@
     {"category": "CREDENTIAL_DUMPING", "description": "Searches the domain controller for registry.xml to find autologon information and returns the username and password.", "name": "gpp_autologin", "privilege": "low", "protocol": "smb"},
     {"category": "CREDENTIAL_DUMPING", "description": "Retrieves the plaintext password and other information for accounts pushed through Group Policy Preferences.", "name": "gpp_password", "privilege": "low", "protocol": "smb"},
     {"category": "CREDENTIAL_DUMPING", "description": "List files recursively and save a JSON share-file metadata to the 'OUTPUT_FOLDER'. See module options for finer configuration.", "name": "spider_plus", "privilege": "low", "protocol": "smb"},
+    {"category": "CREDENTIAL_DUMPING", "description": "Discover AD-published WDS servers over LDAP or retrieve deployment credentials from WDS/MDT shares over SMB.", "name": "wds_mdt", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Adds or deletes a domain computer via SAMR (SMB) or LDAP", "name": "add-computer", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Exploit user in backup operator group to dump NTDS @mpgn_x64", "name": "backup_operator", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Change or reset user passwords via various protocols", "name": "change-password", "privilege": "low", "protocol": "smb"},
@@ -127,6 +128,7 @@
     {"category": "CREDENTIAL_DUMPING", "description": "Get userPassword attribute from all users in ldap", "name": "get-userPassword", "privilege": "low", "protocol": "ldap"},
     {"category": "CREDENTIAL_DUMPING", "description": "Retrieves all LAPS passwords which the account has read permissions for.", "name": "laps", "privilege": "low", "protocol": "ldap"},
     {"category": "CREDENTIAL_DUMPING", "description": "Get user descriptions stored in Active Directory", "name": "user-desc", "privilege": "low", "protocol": "ldap"},
+    {"category": "CREDENTIAL_DUMPING", "description": "Discover AD-published WDS servers over LDAP or retrieve deployment credentials from WDS/MDT shares over SMB.", "name": "wds_mdt", "privilege": "low", "protocol": "ldap"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Adds or deletes a domain computer via SAMR (SMB) or LDAP", "name": "add-computer", "privilege": "low", "protocol": "ldap"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Modify the group membership of users and computers", "name": "modify-group", "privilege": "low", "protocol": "ldap"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Identify pre-created computer accounts, save the results to a file, and obtain TGTs for each", "name": "pre2k", "privilege": "low", "protocol": "ldap"},
