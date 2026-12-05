@@ -636,12 +636,13 @@ def _rejection_entry(audit_base: dict, exc: GuardrailError) -> dict:
 
 
 def refuse_before_args(config: Config, tool: str, protocol: str, targets, tier: str,
-                       missing: list[str]) -> None:
-    """The gate for a call nxc_call cannot dispatch yet (`missing` required arguments) to a tool
-    the mode refuses whatever its arguments (guardrails.FIXED_GATE_TIER: `tier` = the mode it
-    needs). Same order, audit line and refusal text as execute(): the targets given are checked
-    for cap and scope first, then the mode. Raises what execute() would raise; returns when
-    nothing refuses the call (the caller then reports the missing arguments). Suggest mode never
+                       missing: list[str], problem: str | None = None) -> None:
+    """The gate for a call nxc_call cannot dispatch (`missing` required arguments, or the
+    `problem` its arguments have: a parameter it refuses, a validation error) to a tool the mode
+    refuses whatever its arguments (guardrails.FIXED_GATE_TIER: `tier` = the mode it needs). Same
+    order, audit line and refusal text as execute(): the targets given are checked for cap and
+    scope first, then the mode. Raises what execute() would raise; returns when nothing refuses
+    the call (the caller then reports what is wrong with the arguments). Suggest mode never
     gates, as in execute()."""
     if config.dry_run:
         return
@@ -651,7 +652,8 @@ def refuse_before_args(config: Config, tool: str, protocol: str, targets, tier: 
         # No nxc command line exists yet: `command` names the tool, so the bench's count of
         # identical refusals (which compares commands) tells two tools apart.
         "command": ["nxc_call", tool],
-        "resolved": f"(not built: {tool} is missing {', '.join(missing)})",
+        "resolved": (f"(not built: {tool} {problem})" if problem
+                     else f"(not built: {tool} is missing {', '.join(missing)})"),
         "tool": tool,
         "protocol": protocol,
         "targets": targets,
