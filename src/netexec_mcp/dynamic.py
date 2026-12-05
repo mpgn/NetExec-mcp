@@ -952,6 +952,11 @@ def _rebuild_call(entry: ToolEntry, arguments: dict, dropped: dict) -> tuple[dic
             call_args[renamed[key]] = value
         elif key in props and not _absent(value):
             call_args[key] = value
+    # A list param gets a list, as nxc_call would make it when the call runs (username "hodor"
+    # renamed to usernames is ["hodor"], not "hodor"): the suggested_call matches `signature`.
+    for key, value in call_args.items():
+        if _is_list_param(props.get(key)):
+            call_args[key] = _coerce_list_arg(value, props.get(key))
     return call_args, renamed, unknown
 
 
@@ -1002,8 +1007,9 @@ def _missing_args_reply(entry: ToolEntry, arguments: dict, dropped: dict, missin
 _PLURAL = {"username": "usernames", "password": "passwords", "ntlm_hash": "ntlm_hashes"}
 
 
-# The texts pydantic reads as False for a bool (it reads "t", "y", "1", "on" as True).
+# The texts pydantic reads as False, and as True, for a bool.
 _FALSE_TEXT = frozenset({"", "0", "off", "f", "false", "n", "no"})
+_TRUE_TEXT = frozenset({"1", "on", "t", "true", "y", "yes"})
 
 
 def _flag(v) -> bool:
@@ -1468,8 +1474,11 @@ def register(mcp, get_config, index) -> None:
                 if _k in arguments and _k not in _accepts:
                     _stray.setdefault(_k, arguments.pop(_k))
         _dropped = {k: v for k, v in _stray.items() if v is not False and not _absent(v)}
-        # local_auth + domain is refused by auth.py; a local login has no domain, so drop it.
-        if arguments.get("local_auth") is True and arguments.get("domain"):
+        # local_auth + domain is refused by auth.py; a local login has no domain, so drop it. The
+        # text "true" counts too: pydantic turns it into True before auth.py sees it.
+        _la = arguments.get("local_auth")
+        if (_la is True or (isinstance(_la, str) and _la.strip().lower() in _TRUE_TEXT)) \
+                and arguments.get("domain"):
             _auth_notes.append(f"domain {arguments.pop('domain')!r} ignored: local_auth=true logs in "
                                "as a local account")
         if name not in by_name:
@@ -1576,6 +1585,10 @@ def register(mcp, get_config, index) -> None:
         if _refuse_complete:
             return _refuse(_refuse_complete)
         arg_fail["key"] = None            # args complete -> clear any missing-args streak
+        # null means "not given": left out, the tool's default applies. Models send kerberos=None
+        # or use_kcache=None, which a bool param refuses with a type error (a lost turn).
+        for _p in [p for p, v in arguments.items() if v is None]:
+            del arguments[_p]
         # Coerce a near-miss into a list for list params (targets='x' -> ['x'], sessions=2 -> [2],
         # sessions="1,2" -> ["1","2"]), the single most common ValidationError, before pydantic.
         for _p, _v in list(arguments.items()):

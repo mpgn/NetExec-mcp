@@ -18,6 +18,7 @@ from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
+from pydantic import TypeAdapter, ValidationError
 
 from .config import Config, ConfigError, nxc_home, pin_nxc_path
 from .executor import _folded_args, parse_version, reset_current_tool, run, set_current_tool
@@ -70,6 +71,19 @@ _SCHEMA_ECHO_KEYS = {"type", "properties", "additionalProperties", "required",
                      "$schema", "title", "description", "definitions", "$defs"}
 _JSON_SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
 
+# The types of nxc_call's own common params (dynamic.register, nxc_call's signature).
+_COMMON_TYPES = {"targets": TypeAdapter(list | str | None),
+                 "local_auth": TypeAdapter(bool | None)}
+_STR_OR_NONE = TypeAdapter(str | None)
+
+
+def _fits_nxc_call(param: str, value) -> bool:
+    try:
+        _COMMON_TYPES.get(param, _STR_OR_NONE).validate_python(value)
+    except ValidationError:
+        return False
+    return True
+
 
 class NormalizeArgsMiddleware(Middleware):
     """Repair common small-model call-shape failures, before pydantic validation, in both tool
@@ -107,6 +121,20 @@ class NormalizeArgsMiddleware(Middleware):
                     changed = True
                 except (ValueError, TypeError):
                     pass
+            # (1a) a common param of the wrong type at the top level (username=123,
+            # local_auth="maybe"): pydantic would reject nxc_call itself, before nxc_call could
+            # answer with the mode refusal (review of 12-05). Moved into `arguments`, where the
+            # tool's own check judges it, after the mode; an `arguments` entry of that name wins.
+            bad = [k for k in dynamic.NXC_CALL_FIRST_CLASS
+                   if k in a and not _fits_nxc_call(k, a[k])]
+            if bad and isinstance(a.get("arguments") or {}, dict):
+                inner = dict(a.get("arguments") or {})
+                for k in bad:
+                    v = a.pop(k)
+                    if dynamic._absent(inner.get(k)):
+                        inner[k] = v
+                a["arguments"] = inner
+                changed = True
             # First-class nxc_call params (targets/username/password/domain) are declared kwargs,
             # not strays: leave them top-level for nxc_call to fold silently (no nag).
             strays = {k: v for k, v in a.items()
