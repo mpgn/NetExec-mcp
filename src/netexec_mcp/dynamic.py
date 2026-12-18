@@ -252,6 +252,30 @@ _TOKEN_SYNONYMS = {
     "kill": ("taskkill",),
 }
 
+# A file to read is a get_file (or a cat), a file to write a put_file. The verbs are stopwords
+# ("read", "get", "view"... state the action, not the target), so "read a file" kept only
+# "file", a name-part of every *_get_file, *_put_file and of smb_generate_hosts_file /
+# smb_generate_krb5_file: with protocol="smb" the four tied and the alphabet gave the first
+# place to smb_generate_hosts_file (2026-12-19). Next to a word for a file, the verb breaks such
+# a tie (_sort_ranked) and nothing else: as a synonym it also outranked smb_sam and ntds-dump-raw
+# on "read the sam file" / "read the ntds file". "copy" says no direction, "list" asks a listing.
+_FILE_WORDS = frozenset({"file", "files"})
+_FILE_VERBS = {
+    "read": ("get", "cat"), "view": ("get", "cat"), "show": ("get", "cat"), "open": ("get", "cat"),
+    "get": ("get",), "fetch": ("get",), "grab": ("get",), "retrieve": ("get",), "pull": ("get",),
+    "download": ("get",),
+    "write": ("put",), "place": ("put",), "drop": ("put",), "plant": ("put",), "push": ("put",),
+    "upload": ("put",),
+}
+
+
+def _tie_preference(raw: list[str]) -> frozenset[str]:
+    """The tool name-parts a query's verb asks for, when it is about a file (see _FILE_VERBS)."""
+    if not _FILE_WORDS & set(raw):
+        return frozenset()
+    return frozenset(p for w in raw for p in _FILE_VERBS.get(w, ()))
+
+
 # A ticket to forge or to request is not a ticket cached on a host: those intents get no klist
 # expansion ("golden tickets" and "request service tickets ..." led with smb_klist).
 _NO_KLIST_WORDS = frozenset({"golden", "silver", "diamond", "sapphire", "ticketer",
@@ -475,7 +499,7 @@ def search_scored(index, query: str, protocol: str | None = None,
             scored.append((s, e))
     if has_query:
         scored = _demote_modules(scored, tokens)
-    _sort_ranked(scored)
+    _sort_ranked(scored, _tie_preference(raw))
     out: list[tuple[float, ToolEntry]] = []
     seen_modules: set[str] = set()
     for s, e in scored:
@@ -501,7 +525,7 @@ def _capability(e: ToolEntry) -> str:
     return e.name
 
 
-def _sort_ranked(scored: list[tuple[float, ToolEntry]]) -> None:
+def _sort_ranked(scored: list[tuple[float, ToolEntry]], prefer: frozenset[str] = frozenset()) -> None:
     """Order by score; break exact ties in place.
 
     A tool wins a tie with a module: it returns parsed fields and takes typed params. Among
@@ -510,13 +534,15 @@ def _sort_ranked(scored: list[tuple[float, ToolEntry]]) -> None:
     credential dump, on the alphabet). Within a tie, one capability offered by several protocols
     comes in DEFAULT_PROTOCOLS order, smb first -- on the alphabet "dump sam" led with mssql_sam
     and a bare "exec" with mssql_exec. Different capabilities keep their alphabetical order (no
-    smb_local_groups over ldap_groups)."""
+    smb_local_groups over ldap_groups), except that a tool whose name holds a part in `prefer`
+    (the verb of a file query, _tie_preference) comes before the others of its tie."""
     def tie(se):
         return round(se[0], 6), se[1].kind == "module", _capability(se[1])
     lead: dict = {}
     for se in scored:
         lead[tie(se)] = min(lead.get(tie(se), se[1].name), se[1].name)
-    scored.sort(key=lambda se: (-tie(se)[0], tie(se)[1], tie(se)[2] != "enum_hosts", lead[tie(se)],
+    scored.sort(key=lambda se: (-tie(se)[0], tie(se)[1], tie(se)[2] != "enum_hosts",
+                                not prefer & set(se[1].name.split("_")), lead[tie(se)],
                                 _PROTO_ORDER.get(se[1].protocol, len(_PROTO_ORDER)), se[1].name))
 
 
