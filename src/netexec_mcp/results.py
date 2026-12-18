@@ -899,7 +899,7 @@ _DOMAIN_SID_RE = re.compile(r"Domain SID\s+(?P<sid>S-\d[-\d]+)")
 
 
 def parse_domain_sid(text: str) -> list[dict]:
-    """`nxc ldap --get-sid` -> `[{host, sid}]`. Line: `Domain SID S-1-5-21-...`."""
+    """`nxc ldap --get-sid` / `nxc mssql --get-sid` -> `[{host, sid}]`. Line: `Domain SID S-1-5-21-...`."""
     out: list[dict] = []
     for raw in (text or "").splitlines():
         line = raw.strip()
