@@ -7,7 +7,7 @@ protocols enabled via ``NXC_PROTOCOLS``.
 
 from __future__ import annotations
 
-from . import ftp, ldap, mssql, nfs, rdp, smb, ssh, vnc, winrm, wmi
+from . import ftp, ldap, mssql, nfs, psql, rdp, smb, ssh, vnc, winrm, wmi
 
 # Maps a protocol name (as used in NXC_PROTOCOLS) to its registrar.
 REGISTRARS = {
@@ -21,6 +21,7 @@ REGISTRARS = {
     "ftp": ftp.register,
     "nfs": nfs.register,
     "vnc": vnc.register,
+    "psql": psql.register,
 }
 
 

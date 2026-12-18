@@ -20,7 +20,7 @@ Instead of letting the agent type `nxc` commands in a shell:
 - **Structured results.** Shares, hashes and admin rights come back as JSON fields, not terminal text.
 - **Audit log.** Every command, whether it ran, was previewed or was refused, is logged.
 
-It covers the 10 nxc protocols and NetExec's `-M` modules. SMB, LDAP, WinRM, MSSQL, SSH, RDP and WMI are tested against a live Active Directory lab; FTP, NFS and VNC are unit-tested only.
+It covers the 11 nxc protocols and NetExec's `-M` modules. SMB, LDAP, WinRM, MSSQL, SSH, RDP and WMI are tested against a live Active Directory lab, and PostgreSQL (`psql`) against a PostgreSQL 16 server; FTP, NFS and VNC are unit-tested only.
 
 ## Install
 
@@ -57,7 +57,7 @@ The server is configured with environment variables, passed by your agent (see b
 | `NXC_AUDIT_LOG` | Audit log, one JSON line per command: run, previewed or refused. Strongly recommended. | _none_ |
 | `NXC_PATH` | NetExec home: `nxc.conf`, workspace databases, logs and retrieved files. Passed on to nxc. Use one per engagement, as an absolute path (see [below](#keep-the-agents-netexec-apart-from-yours)). | `~/.nxc` |
 | `NXC_COMMAND` | How to launch NetExec, parsed like a shell command, e.g. `uv run --no-sync --directory ~/NetExec netexec`. | `nxc` or `netexec` on `PATH` |
-| `NXC_PROTOCOLS` | Protocols to expose, comma-separated, e.g. `smb,ldap`. | all 10 |
+| `NXC_PROTOCOLS` | Protocols to expose, comma-separated, e.g. `smb,ldap`. | all 11 |
 | `NXC_TOOL_MODE` | `dynamic`: the agent sees 5 meta-tools and looks up the others. `static`: every tool is listed up front, which costs tens of thousands of tokens of context; use it only with a large-context model that should skip the lookup. | `dynamic` |
 | `NXC_MODULE_CATALOG` | Where dynamic mode finds the `-M` modules: `static` (the list shipped with the server) or `live` (`nxc <proto> -L` at startup, for custom modules or an nxc newer than the list). The mode gate always reads the installed nxc. | `static` |
 | `NXC_TIMEOUT` | Timeout of one call, in seconds. | `300` |
