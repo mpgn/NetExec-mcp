@@ -1,7 +1,7 @@
 {
   "_source": "scripts/gen_module_catalog.py: `nxc <proto> -L` over DEFAULT_PROTOCOLS",
-  "nxc_version": "1.5.1 - Yippie-Ki-Yay - f271609f - 1343",
-  "generated": "2026-12-04",
+  "nxc_version": "1.5.1 - Yippie-Ki-Yay - 7556e6e3 - 1439",
+  "generated": "2026-12-18",
   "protocols": [
     "smb",
     "ldap",
@@ -38,7 +38,7 @@
     {"category": "CREDENTIAL_DUMPING", "description": "Discover AD-published WDS servers over LDAP or retrieve deployment credentials from WDS/MDT shares over SMB.", "name": "wds_mdt", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Adds or deletes a domain computer via SAMR (SMB) or LDAP", "name": "add-computer", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Exploit user in backup operator group to dump NTDS @mpgn_x64", "name": "backup_operator", "privilege": "low", "protocol": "smb"},
-    {"category": "PRIVILEGE_ESCALATION", "description": "Change or reset user passwords via various protocols", "name": "change-password", "privilege": "low", "protocol": "smb"},
+    {"category": "PRIVILEGE_ESCALATION", "description": "Change or reset user passwords via SAMR (SMB) or LDAP", "name": "change-password", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Module to check if the Target is vulnerable to any coerce vulns. Set LISTENER IP for coercion.", "name": "coerce_plus", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Creates and uploads an arbitrary .library-ms on writable shares, leveraging CVE-2025-24054 for looting NTLMv2 hash", "name": "drop-library-ms", "privilege": "low", "protocol": "smb"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Drop a searchConnector-ms file on each writable share", "name": "drop-sc", "privilege": "low", "protocol": "smb"},
@@ -130,6 +130,7 @@
     {"category": "CREDENTIAL_DUMPING", "description": "Get user descriptions stored in Active Directory", "name": "user-desc", "privilege": "low", "protocol": "ldap"},
     {"category": "CREDENTIAL_DUMPING", "description": "Discover AD-published WDS servers over LDAP or retrieve deployment credentials from WDS/MDT shares over SMB.", "name": "wds_mdt", "privilege": "low", "protocol": "ldap"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Adds or deletes a domain computer via SAMR (SMB) or LDAP", "name": "add-computer", "privilege": "low", "protocol": "ldap"},
+    {"category": "PRIVILEGE_ESCALATION", "description": "Change or reset user passwords via SAMR (SMB) or LDAP", "name": "change-password", "privilege": "low", "protocol": "ldap"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Modify the group membership of users and computers", "name": "modify-group", "privilege": "low", "protocol": "ldap"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Identify pre-created computer accounts, save the results to a file, and obtain TGTs for each", "name": "pre2k", "privilege": "low", "protocol": "ldap"},
     {"category": "PRIVILEGE_ESCALATION", "description": "Exploit ResetNightmare (CVE-2026-27912) to reset any account's password via Kerberos change password", "name": "resetnightmare", "privilege": "low", "protocol": "ldap"},
