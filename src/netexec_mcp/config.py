@@ -117,16 +117,51 @@ def written_file(path: str, base: Path, *, create: bool) -> str:
     return p
 
 
-def report_download(result: dict, cfg, path: str, was_rel: bool, *, folder: bool = False) -> dict:
+def disk_state(path: str, folder: bool = False):
+    """What sits at ``path`` before a retrieval, to compare after it: None when nothing is
+    there; for a file its (mtime_ns, size, inode); for a folder the same for every file and
+    subfolder under it, by relative path. nxc opens the destination for writing, so a call
+    that wrote the file changes its mtime even when the bytes are the same."""
+    try:
+        if folder:
+            if not os.path.isdir(path):
+                return None
+            state = {}
+            for root, dirs, files in os.walk(path):
+                for name in dirs + files:
+                    full = os.path.join(root, name)
+                    st = os.stat(full)
+                    state[os.path.relpath(full, path)] = (st.st_mtime_ns, st.st_size, st.st_ino)
+            return state
+        if not os.path.isfile(path):
+            return None
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return None
+
+
+def report_download(result: dict, cfg, path: str, was_rel: bool, *, folder: bool = False,
+                    before=None) -> dict:
     """Set ``saved_to`` from what is on disk after the call, not from the path that was asked:
-    a call that retrieved nothing used to return ``saved_to`` all the same. In suggest mode
-    nothing ran, so ``saved_to`` is where the file would land."""
+    a call that retrieved nothing used to return ``saved_to`` all the same. ``before`` is the
+    :func:`disk_state` of ``path`` taken before the call (download_target returns it): a file
+    an earlier call left there, unchanged by this one, is not this call's download. Without
+    that check a failed retrieval to a used path reported the old file (psql_get_file as a role
+    without the right, after a superuser had fetched the same file, 2026-12-18). In suggest
+    mode nothing ran, so ``saved_to`` is where the file would land."""
     kind = "folder" if folder else "file"
     found = os.path.isdir(path) if folder else os.path.isfile(path)
     if not cfg.dry_run and not found:
         result["saved_to"] = None
         result["download_note"] = (f"no {kind} at {path} after the call: nothing was retrieved. "
                                    "Read records/stdout for the reason.")
+        return result
+    if not cfg.dry_run and before is not None and disk_state(path, folder) == before:
+        result["saved_to"] = None
+        result["download_note"] = (f"the {kind} at {path} is from before this call, which did not "
+                                   f"change it: nothing was retrieved. Read records/stdout for the "
+                                   f"reason; the {kind} there is an earlier download.")
         return result
     result["saved_to"] = path
     if not cfg.dry_run and not folder and os.path.getsize(path) == 0:
@@ -258,7 +293,7 @@ def resolve_downloads_dir(cfg) -> Path:
     return Path(os.path.abspath(os.path.expanduser(d))) if d else (nxc_home() / "downloads")
 
 
-def download_target(cfg, local_path, remote_path) -> tuple[str, bool]:
+def download_target(cfg, local_path, remote_path, *, folder: bool = False) -> tuple[str, bool, object]:
     """Resolve where a retrieved file/folder lands, as an ABSOLUTE path handed to nxc, and
     whether the caller's ``local_path`` was relative/omitted.
 
@@ -267,8 +302,9 @@ def download_target(cfg, local_path, remote_path) -> tuple[str, bool]:
     defaulting to the remote basename and clamped inside the downloads dir. nxc otherwise
     writes a relative path into its own cwd and never says where, so the agent cannot find the
     file. The dir is created only when a call will actually run (not dry-run, and the mode
-    permits the retrieval), so a refused call leaves no stray dir. Shared by the SMB and WMI
-    file-retrieval tools. Returns ``(abs_path, was_relative)``.
+    permits the retrieval), so a refused call leaves no stray dir. Shared by every
+    file-retrieval tool. Returns ``(abs_path, was_relative, before)``, ``before`` being the
+    :func:`disk_state` of the path now, for :func:`report_download` (None in a dry run).
     """
     if local_path and os.path.isabs(os.path.expanduser(local_path)):
         abs_path = os.path.expanduser(local_path)
@@ -291,7 +327,8 @@ def download_target(cfg, local_path, remote_path) -> tuple[str, bool]:
     gated_ok = getattr(cfg, "allow_loot", False) or getattr(cfg, "allow_offensive", False)
     if not getattr(cfg, "dry_run", False) and gated_ok:
         os.makedirs(os.path.dirname(abs_path) or ".", exist_ok=True)
-    return abs_path, was_rel
+    before = None if getattr(cfg, "dry_run", False) else disk_state(abs_path, folder)
+    return abs_path, was_rel, before
 
 
 # nxc's own fallbacks when nxc.conf is absent or a key is unset.

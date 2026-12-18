@@ -420,7 +420,7 @@ def register(mcp, get_config) -> None:
         the result's `saved_to` is the absolute path (None when nothing was retrieved).
         LOOT-GATED (NXC_MODE=loot): read-only retrieval.
         """
-        abs_path, was_rel = download_target(get_config(), local_path, remote_path)
+        abs_path, was_rel, before = download_target(get_config(), local_path, remote_path)
         # No --append-host: with it nxc ignores the destination and writes `<host>-<remote path>`
         # into its own working directory, where `saved_to` cannot point.
         flags = ["--get-file", remote_path, abs_path]
@@ -432,7 +432,7 @@ def register(mcp, get_config) -> None:
             aes_key=aes_key, ccache=ccache, pfx_cert=pfx_cert, pfx_base64=pfx_base64,
             pfx_pass=pfx_pass, pem_cert=pem_cert, pem_key=pem_key,
         )
-        return report_download(result, get_config(), abs_path, was_rel)
+        return report_download(result, get_config(), abs_path, was_rel, before=before)
 
     # ---- Offensive (NXC_MODE=full only) ---- #
 
