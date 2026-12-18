@@ -1074,7 +1074,7 @@ _MSSQL_ROW_SEP_RE = re.compile(r"^-{3,}$")
 
 
 def parse_mssql_query(text: str) -> list[dict]:
-    """Parse `nxc mssql -q <query>` output into a list of `{column: value}` rows.
+    """Parse `nxc mssql -q <query>` (and `nxc psql -q`, same lines) into `{column: value}` rows.
 
     Rows are delimited by nxc's `--------------------` separator line. A first row with no
     separator before it (older nxc, which printed none) is still opened on its first value,

@@ -12,7 +12,8 @@
     "rdp",
     "ftp",
     "nfs",
-    "vnc"
+    "vnc",
+    "psql"
   ],
   "modules": [
     {"category": "ENUMERATION", "description": "Gathers information on all endpoint protection solutions installed on the the remote host(s) via LsarLookupNames (no privilege needed)", "name": "enum_av", "privilege": "low", "protocol": "smb"},

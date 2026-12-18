@@ -15,10 +15,12 @@ whether a protocol is enabled.
 **Schema-adaptive by design.** The per-protocol schemas drift, so the readers
 introspect the columns/tables actually present rather than hardcoding them:
   * The principal (credential) table is ``users`` for smb/ldap/mssql/winrm but
-    ``credentials`` for ssh, and the relation FK is ``userid`` vs ``credid`` --
+    ``credentials`` for ssh and psql, and the relation FK is ``userid`` vs ``credid`` --
     captured in ``_BINDINGS``.
   * ``ssh`` has no ``domain`` on its principals, uses ``host``/``banner`` instead
     of ``ip``/``hostname``, and carries a ``shell`` flag on logins.
+  * ``psql`` is shaped like ssh (no ``domain``, ``host``/``port``/``banner``), its admin
+    relation being a superuser login.
   * ``ldap`` has no relation tables at all (hosts + users only).
   * ``hosts`` columns differ per protocol (smb's vuln flags, ldap's
     signing_required/channel_binding, mssql's instances, winrm's port) -- so
@@ -54,18 +56,21 @@ _BINDINGS = {
     "mssql": ("users", "userid"),
     "winrm": ("users", "userid"),
     "ssh": ("credentials", "credid"),
+    "psql": ("credentials", "credid"),
 }
 
 # Columns nxc stores as BOOLEAN (0/1/NULL) across the various schemas (smb vuln
 # flags, ldap signing_required, ssh shell, mssql encryptionReq, nfs root_escape).
 _BOOL_COLS = {"dc", "smbv1", "signing", "spooler", "zerologon", "petitpotam",
-              "signing_required", "shell", "encryptionReq", "root_escape"}
+              "signing_required", "shell", "encryptionReq", "root_escape", "tls_supported"}
 
 # Principal identity surfaced on a relation row (host's own `domain` is dropped to
 # avoid a name clash -- the principal's domain is the meaningful one).
 _PRINCIPAL_ID_ADMIN = ["domain", "username", "credtype"]
 _PRINCIPAL_ID_SESSION = ["domain", "username"]
-_HOST_ID = ["ip", "hostname", "host", "os"]
+# `port` where the hosts table has one (ssh, winrm, psql): two servers on one address are
+# two hosts, and without it their relation rows read as duplicates (psql on 5432 and 5433).
+_HOST_ID = ["ip", "hostname", "host", "port", "os"]
 
 
 def resolve_workspace(config, override: str | None = None) -> str:
@@ -253,8 +258,10 @@ def cred_reach(workspace: str, username: str | None = None) -> tuple[list[str], 
                 acct = _acct(uname)
                 if row.get("domain"):
                     acct["domains"].add(row["domain"])
-                acct["reach"].append({"protocol": proto, "relation": label,
-                                      "host": _host_label(row)})
+                reach = {"protocol": proto, "relation": label, "host": _host_label(row)}
+                if row.get("port") is not None:
+                    reach["port"] = row["port"]
+                acct["reach"].append(reach)
         for row in read_creds(path, proto, reveal=False):
             uname = row.get("username")
             if not uname or (want and uname.lower() != want):
@@ -330,7 +337,7 @@ def _envelope(config, ws_override, proto, key, reader, *, rel_table=None) -> dic
 def register(mcp, get_config) -> None:
     """Attach the read-only workspace-DB recall + correlation tools.
 
-    `protocol` is one of: smb, ldap, mssql, winrm, ssh. Relation views
+    `protocol` is one of: smb, ldap, mssql, winrm, ssh, psql. Relation views
     (admins/loggedin) exist for all but ldap, which records hosts + users only.
     """
 
@@ -341,7 +348,8 @@ def register(mcp, get_config) -> None:
         Returns the hosts earlier `<protocol>_*` runs recorded, with whatever
         columns that protocol stores: smb adds dc/smbv1/signing/spooler/zerologon/
         petitpotam vuln flags (a flag of `null` = not checked); ldap adds
-        signing_required/channel_binding; ssh has host/banner. May be stale (see
+        signing_required/channel_binding; ssh has host/banner; psql has host/port/banner
+        (the server version)/tls_supported. May be stale (see
         `collected_at`); `available: false` means the DB isn't populated yet.
         """
         if (err := _invalid_protocol(protocol)):
@@ -400,7 +408,7 @@ def register(mcp, get_config) -> None:
     ) -> dict:
         """Credentials already collected into a protocol's workspace DB (no target).
 
-        Reads the principal table (`users`, or `credentials` for ssh):
+        Reads the principal table (`users`, or `credentials` for ssh and psql):
         `{domain?, username, credtype, secret}`. After an NTDS dump this table holds every
         domain account, so filter instead of listing it all: `username` keeps one account
         (exact, case-insensitive, e.g. "krbtgt"), `credtype` keeps one kind ("plaintext" or

@@ -20,7 +20,7 @@ from pathlib import Path
 # All protocol-modules nxc supports that we expose as tool groups. Enabled subset
 # is controlled by NXC_PROTOCOLS; default is all of them.
 DEFAULT_PROTOCOLS = [
-    "smb", "ldap", "winrm", "ssh", "mssql", "wmi", "rdp", "ftp", "nfs", "vnc",
+    "smb", "ldap", "winrm", "ssh", "mssql", "wmi", "rdp", "ftp", "nfs", "vnc", "psql",
 ]
 
 # The single operating-mode control (NXC_MODE), with four escalating levels:

@@ -58,7 +58,7 @@ NXC_CALL_FIRST_CLASS = ("targets", "username", "password", "domain", "ntlm_hash"
 # Name prefixes that map to a protocol / group (for deriving `protocol`). nxc_* and
 # workspace_* are meta/offline, not a wire protocol, but are still useful groupings.
 _KNOWN_PREFIXES = frozenset(
-    {"smb", "ldap", "winrm", "mssql", "wmi", "rdp", "ssh", "ftp", "nfs", "vnc",
+    {"smb", "ldap", "winrm", "mssql", "wmi", "rdp", "ssh", "ftp", "nfs", "vnc", "psql",
      "workspace", "nxc"}
 )
 
@@ -397,7 +397,11 @@ def _stem_token(tok: str) -> str:
 # dpapi_hash / hash_spider (2026-10-31). "linked" prefix-matches the module name-part `link`
 # but not `links`, so every "linked servers" query led with exec_on_link/link_enable_cmdshell
 # (state-changing in full mode) above mssql_enum_links; as "links" it reaches both.
-_TOKEN_FOLDS = {"hashdump": "sam", "linked": "links"}
+# The psql tools carry nxc's protocol name, which no one types: a model writes PostgreSQL,
+# postgres or pg. As a synonym (_SYN_W) the word weighed less than another protocol's name,
+# and "run a command through postgres" led with mssql_exec.
+_TOKEN_FOLDS = {"hashdump": "sam", "linked": "links",
+                "postgres": "psql", "postgresql": "psql", "pgsql": "psql", "pg": "psql"}
 
 
 def _score(entry: ToolEntry, tokens: list[str], expanded: list[str]) -> float:
@@ -1092,11 +1096,11 @@ def _sort_stray_params(entry: ToolEntry, stray: dict, arguments: dict) -> tuple[
                         "smb/winrm/wmi/mssql tool, which take local_auth=true."),
                 "set": {p: ph[p] for p in creds}, "remove": [k]})
             continue
-        if k == "local_auth" and proto in ("ssh", "ftp"):    # no domain: the account is local
+        if k == "local_auth" and proto in ("ssh", "ftp", "psql"):   # no domain: the account is local
             notes.append(f"local_auth ignored: {proto} logins have no domain, so the account "
                          "is already the target's own")
             continue
-        if k == "ntlm_hash" and "password" in props:          # ssh, ftp, vnc: no pass-the-hash
+        if k == "ntlm_hash" and "password" in props:          # ssh, ftp, vnc, psql: no pass-the-hash
             other = [p for p in ("password", "key_file", "cred_id") if given(p)]
             if other:                           # the login uses the secret given next to it
                 notes.append(f"ntlm_hash ignored: {proto} has no pass-the-hash, the login uses "
@@ -1112,12 +1116,13 @@ def _sort_stray_params(entry: ToolEntry, stray: dict, arguments: dict) -> tuple[
                         "take ntlm_hash."),
                 "set": {"password": "<the account's password>"}, "remove": [k]})
             continue
-        if k == "domain" and given("username") and not want_local:     # ssh, ftp
+        if k == "domain" and given("username") and not want_local:     # ssh, ftp, psql
+            who = "the database role" if proto == "psql" else "a LOCAL account"
             now.append({
                 "param": k,
                 "error": f"{entry.name} cannot take domain",
                 "fix": (f"{entry.name} logs in with `username` as the target host knows it, with "
-                        "no separate domain: leaving domain out would log in as a LOCAL account "
+                        f"no separate domain: leaving domain out would log in as {who} "
                         "of that name. Resend without domain if that is the account you mean."),
                 "set": {}, "remove": [k]})
             continue
