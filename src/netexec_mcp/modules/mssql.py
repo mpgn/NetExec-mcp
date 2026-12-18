@@ -624,7 +624,7 @@ def register(mcp, get_config) -> None:
         """
         if not remote_path:
             raise ValueError("remote_path is required for mssql_get_file")
-        abs_path, was_rel = download_target(get_config(), local_path, remote_path)
+        abs_path, was_rel, before = download_target(get_config(), local_path, remote_path)
         result = await _mssql_run(
             get_config, ["--get-file", remote_path, abs_path], targets, offensive=True, dump=True,
             port=port, mssql_timeout=mssql_timeout, username=username, password=password,
@@ -633,7 +633,7 @@ def register(mcp, get_config) -> None:
             ccache=ccache, pfx_cert=pfx_cert, pfx_base64=pfx_base64, pfx_pass=pfx_pass,
             pem_cert=pem_cert, pem_key=pem_key,
         )
-        return report_download(result, get_config(), abs_path, was_rel)
+        return report_download(result, get_config(), abs_path, was_rel, before=before)
 
     @mcp.tool()
     async def mssql_put_file(

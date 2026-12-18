@@ -153,12 +153,12 @@ def register(mcp, get_config) -> None:
         """
         if not remote_file:
             raise ValueError("remote_file is required for nfs_get_file")
-        abs_path, was_rel = download_target(get_config(), local_file, remote_file)
+        abs_path, was_rel, before = download_target(get_config(), local_file, remote_file)
         result = await _nfs_run(
             get_config, ["--get-file", remote_file, abs_path], targets, offensive=True, dump=True,
             share=share, port=port, nfs_timeout=nfs_timeout,
         )
-        return report_download(result, get_config(), abs_path, was_rel)
+        return report_download(result, get_config(), abs_path, was_rel, before=before)
 
     @mcp.tool()
     async def nfs_put_file(

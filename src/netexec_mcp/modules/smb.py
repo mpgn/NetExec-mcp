@@ -176,10 +176,10 @@ async def _recon_run(get_config, action_flags, targets, **kw) -> dict:
     return await _action_run(get_config, action_flags, targets, offensive=False, **kw)
 
 
-def _resolve_download_path(get_config, local_path, remote_path):
+def _resolve_download_path(get_config, local_path, remote_path, *, folder=False):
     """Thin wrapper over config.download_target, kept for the smb_get_file/get_folder
     callers. See config.download_target for the resolution + saved_to contract."""
-    return download_target(get_config(), local_path, remote_path)
+    return download_target(get_config(), local_path, remote_path, folder=folder)
 
 
 async def _run_module(get_config, module, targets, *, offensive, dump=False, options=None, **kw) -> dict:
@@ -932,14 +932,14 @@ def register(mcp, get_config) -> None:
         `saved_to` is the absolute path where the file landed. LOOT-GATED (NXC_MODE=loot):
         read-only retrieval that harvests data from the target (no state change).
         """
-        abs_path, was_rel = _resolve_download_path(get_config, local_path, remote_path)
+        abs_path, was_rel, before = _resolve_download_path(get_config, local_path, remote_path)
         flags = ["--share", share, "--get-file", remote_path, abs_path]
         result = await _loot_run(
             get_config, flags, targets, username=username, password=password,
             ntlm_hash=ntlm_hash, domain=domain, local_auth=local_auth,
             kerberos=kerberos, use_kcache=use_kcache, cred_id=cred_id, laps=laps, kdc_host=kdc_host, aes_key=aes_key, ccache=ccache, pfx_cert=pfx_cert, pfx_base64=pfx_base64, pfx_pass=pfx_pass, pem_cert=pem_cert, pem_key=pem_key,
         )
-        return report_download(result, get_config(), abs_path, was_rel)
+        return report_download(result, get_config(), abs_path, was_rel, before=before)
 
     @mcp.tool()
     async def smb_put_file(
@@ -1012,7 +1012,8 @@ def register(mcp, get_config) -> None:
         `--ignore-empty-folders` to skip empty directories. LOOT-GATED (NXC_MODE=loot):
         read-only retrieval that harvests data from the target (no state change).
         """
-        abs_path, was_rel = _resolve_download_path(get_config, local_path, remote_path)
+        abs_path, was_rel, before = _resolve_download_path(get_config, local_path, remote_path,
+                                                           folder=True)
         flags = ["--share", share, "--get-folder", remote_path, abs_path]
         if not recursive:
             flags.append("--no-recursive")
@@ -1023,7 +1024,7 @@ def register(mcp, get_config) -> None:
             ntlm_hash=ntlm_hash, domain=domain, local_auth=local_auth,
             kerberos=kerberos, use_kcache=use_kcache, cred_id=cred_id, laps=laps, kdc_host=kdc_host, aes_key=aes_key, ccache=ccache, pfx_cert=pfx_cert, pfx_base64=pfx_base64, pfx_pass=pfx_pass, pem_cert=pem_cert, pem_key=pem_key,
         )
-        return report_download(result, get_config(), abs_path, was_rel, folder=True)
+        return report_download(result, get_config(), abs_path, was_rel, folder=True, before=before)
 
     # ---- Additional read-only enumeration ---- #
 
