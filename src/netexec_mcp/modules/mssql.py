@@ -271,7 +271,7 @@ def register(mcp, get_config) -> None:
     ) -> dict:
         """Get the domain SID through the SQL server (`--get-sid`).
 
-        Asks the server for the SID of its domain's krbtgt account and drops the RID. Read-only;
+        Asks the server for the SID of an account of its domain and drops the RID. Read-only;
         needs a valid login but not sysadmin. Only works when the server is domain-joined.
         Includes `domain_sid`: `[{host, sid}]`.
         """
@@ -318,8 +318,10 @@ def register(mcp, get_config) -> None:
         treated as read-only recon. For read-only enumeration use `mssql_database` /
         `mssql_rid_brute`. The query is passed as a single argv token.
 
-        Result sets are parsed into a structured `rows` list (`{column: value}` per row);
-        the raw `stdout` is then capped at the model boundary since `rows` carries the data.
+        Result sets are parsed into a structured `rows` list (`{column: value}` per row; two
+        columns with one name become `name`, `name_2`; with several targets each row carries
+        its `host`); the raw `stdout` is then capped at the model boundary since `rows`
+        carries the data.
         """
         if not query or not query.strip():
             raise ValueError("query is required for mssql_query")

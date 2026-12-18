@@ -398,10 +398,19 @@ def _stem_token(tok: str) -> str:
 # but not `links`, so every "linked servers" query led with exec_on_link/link_enable_cmdshell
 # (state-changing in full mode) above mssql_enum_links; as "links" it reaches both.
 # The psql tools carry nxc's protocol name, which no one types: a model writes PostgreSQL,
-# postgres or pg. As a synonym (_SYN_W) the word weighed less than another protocol's name,
-# and "run a command through postgres" led with mssql_exec.
-_TOKEN_FOLDS = {"hashdump": "sam", "linked": "links",
-                "postgres": "psql", "postgresql": "psql", "pgsql": "psql", "pg": "psql"}
+# postgres or pg. As a synonym (_SYN_W) the word weighed less than another protocol's name.
+# The same names are accepted as the `protocol` hint (_norm_protocol).
+_PROTOCOL_ALIASES = {"postgres": "psql", "postgresql": "psql", "pgsql": "psql", "pg": "psql"}
+_TOKEN_FOLDS = {"hashdump": "sam", "linked": "links", **_PROTOCOL_ALIASES}
+
+
+def _norm_protocol(protocol: str | None) -> str | None:
+    """The `protocol` hint as the index names it: lowercased, PostgreSQL's names folded to
+    `psql` (protocol="postgres" was "not a valid protocol" and got no boost)."""
+    if not protocol:
+        return None
+    p = protocol.strip().lower()
+    return _PROTOCOL_ALIASES.get(p, p)
 
 
 def _score(entry: ToolEntry, tokens: list[str], expanded: list[str]) -> float:
@@ -449,7 +458,7 @@ def search_scored(index, query: str, protocol: str | None = None,
     """Ranked ``(score, entry)`` pairs -- the scoring core of :func:`search`. Exposing the
     score lets callers gauge match strength (e.g. a weak/zero top score -> suggest the nxc
     module long-tail rather than let the model give up)."""
-    proto = protocol.strip().lower() if protocol else None
+    proto = _norm_protocol(protocol)
     raw, tokens, expanded = _query_tokens(query, proto)
     has_query = bool(raw)
     scored: list[tuple[float, ToolEntry]] = []
@@ -571,7 +580,7 @@ def _confidence_tokens(query: str, protocol: str | None = None) -> tuple[list[st
     """(literal, synonym-expanded) tokens, exactly as search_scored builds them. The confidence
     gauge must count synonym hits too, or a match ranked #1 BY a synonym is wrongly flagged
     low-confidence."""
-    _, lit, exp = _query_tokens(query, protocol.strip().lower() if protocol else None)
+    _, lit, exp = _query_tokens(query, _norm_protocol(protocol))
     return lit, exp
 
 
@@ -1268,7 +1277,7 @@ def register(mcp, get_config, index) -> None:
         redirects instead of dead-ending). Then search with nxc_find_tool and run with nxc_call.
         """
         if protocol:
-            proto = protocol.strip().lower()
+            proto = _norm_protocol(protocol)
             tools = [{"name": e.name, "summary": e.summary}
                      for e in by_protocol.get(proto, [])]
             out = {"protocol": proto, "count": len(tools), "tools": tools}
@@ -1317,7 +1326,7 @@ def register(mcp, get_config, index) -> None:
         views = [_match_view(e, common_optional) for e in matches]
         out = {"query": query, "count": len(matches), "matches": views}
         note = None
-        if protocol and protocol.strip().lower() not in by_protocol:
+        if protocol and _norm_protocol(protocol) not in by_protocol:
             note = (f"{protocol.strip().lower()!r} is not a valid protocol (valid: "
                     f"{', '.join(sorted(by_protocol))}); ranked across all protocols instead.")
         if not matches:

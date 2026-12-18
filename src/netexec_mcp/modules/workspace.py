@@ -68,9 +68,12 @@ _BOOL_COLS = {"dc", "smbv1", "signing", "spooler", "zerologon", "petitpotam",
 # avoid a name clash -- the principal's domain is the meaningful one).
 _PRINCIPAL_ID_ADMIN = ["domain", "username", "credtype"]
 _PRINCIPAL_ID_SESSION = ["domain", "username"]
-# `port` where the hosts table has one (ssh, winrm, psql): two servers on one address are
-# two hosts, and without it their relation rows read as duplicates (psql on 5432 and 5433).
 _HOST_ID = ["ip", "hostname", "host", "port", "os"]
+# `port` is part of a host only where nxc keys hosts by address AND port: psql, where two
+# servers on one address are two hosts whose relation rows otherwise read as duplicates (5432
+# and 5433). ssh and winrm keep one host per address and overwrite its port at each connection,
+# so there the port is the last one any run touched, not where the login was proved.
+_PORT_KEYED_HOSTS = frozenset({"psql"})
 
 
 def resolve_workspace(config, override: str | None = None) -> str:
@@ -199,7 +202,7 @@ def read_relation(path: Path, proto: str, kind: str,
             return []
         want_p = _PRINCIPAL_ID_ADMIN if kind == "admin" else _PRINCIPAL_ID_SESSION
         psel = [c for c in want_p if c in pcols]
-        hsel = [c for c in _HOST_ID if c in hcols]
+        hsel = [c for c in _HOST_ID if c in hcols and (c != "port" or proto in _PORT_KEYED_HOSTS)]
         select = [f"p.{c} AS {c}" for c in psel] + [f"h.{c} AS {c}" for c in hsel]
         if kind == "loggedin" and "shell" in rcols:
             select.append("r.shell AS shell")
@@ -216,7 +219,7 @@ def read_relation(path: Path, proto: str, kind: str,
                 sql += " AND (" + " OR ".join(f"UPPER(h.{c}) = UPPER(?)" for c in host_cols) + ")"
                 params += [host.strip()] * len(host_cols)
         order = (["p.username"] if "username" in psel else []) + \
-                [f"h.{c}" for c in ("ip", "hostname", "host") if c in hsel]
+                [f"h.{c}" for c in ("ip", "hostname", "host", "port") if c in hsel]
         if order:
             sql += " ORDER BY " + ", ".join(order)
         rows = [dict(r) for r in con.execute(sql, tuple(params)).fetchall()]

@@ -599,16 +599,26 @@ def _resolve_host(hostname: str) -> list:
     return out
 
 
+# Protocols where a username with an empty password is a real login, not a doomed guest bind:
+# a PostgreSQL server can trust the client and ask no password (nxc then stores the role with
+# an empty password). The nudge blocked that call there, and looped when the stored secret was
+# itself empty (its retry_with was the same call).
+_EMPTY_SECRET_LOGIN = frozenset({"psql"})
+
+
 def _auth_suggestion(config: Config, protocol: str, argv: list[str]) -> dict | None:
     """If a named account was passed with no secret but nxc already stored a credential for
     it in THIS protocol's DB, build a suggestion to retry with that credential rather than a
     doomed guest bind. Reading the workspace DB is a local file read (no target contact), so
     it is not mode-gated. Returns None (run as usual) when nothing matches."""
+    if protocol in _EMPTY_SECRET_LOGIN:
+        return None
     user = _guest_bind_user(argv)
     if not user:
         return None
     from .modules import workspace          # local import: avoid an import cycle at load
-    matches = workspace.match_stored_cred(config, protocol, user)
+    # A stored empty secret would make retry_with the call that was just refused.
+    matches = [m for m in workspace.match_stored_cred(config, protocol, user) if m.get("secret")]
     if not matches:
         return None
     return {
