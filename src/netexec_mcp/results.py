@@ -63,8 +63,12 @@ _TRAILING_QUAL_RE = re.compile(r"\(([^)]+)\)\s*$")
 # lines have that shape without being auth lines: impacket's T-SQL error "ERROR(HOST\INSTANCE):
 # Line 1: ..." (hence no parentheses) and an exec method's "WMIEXEC: Could not retrieve output
 # file" (hence no `<METHOD>EXEC:`). Each added a phantom account to auth_failed, 41 times over
-# the bench references.
-_AUTH_CRED_RE = re.compile(r"^(?![A-Z]+EXEC:)[^:\s()]+:")
+# the bench references. The other status lines nxc writes as `<Word>: ...` are not logins either
+# (nxc 7556e6e3): psql and ftp `[+] Downloaded:` / `[+] Uploaded:` (a user "Downloaded" in every
+# successful psql_get_file), psql `[-] Error:` when the superuser check fails, smb
+# `[-] IndexError:`, ldap `[-] Principal:`, wmiexec `[-] Target:`, modules' `Protocol:` / `User:`.
+_NOT_A_LOGIN = r"[A-Z]+EXEC|\w*Error|\w*Exception|Downloaded|Uploaded|Principal|Target|Protocol|User"
+_AUTH_CRED_RE = re.compile(rf"^(?!(?:{_NOT_A_LOGIN}):)[^:\s()]+:")
 # A login with no secret to print has no `user:` prefix, so _AUTH_CRED_RE misses it. nxc writes
 # `DOMAIN\user from certificate` (Schannel), `DOMAIN\user from ccache` (a Kerberos ticket cache)
 # and `DOMAIN\target through S4U[+U2U] with X [(w/ SPN ...)]` (delegation), on success and
@@ -219,6 +223,11 @@ def _user_from_message(message: str) -> str | None:
 
 # The status code a failed login line ends with (SMB/MSSQL STATUS_*, Kerberos errors).
 _FAIL_REASON_RE = re.compile(r"\b(?:STATUS_[A-Z_]+|KDC_ERR_[A-Z_]+|KRB_AP_ERR_[A-Z_]+)\b")
+# PostgreSQL refuses a login after the password check for other reasons, which nxc prints after
+# the secret: `[-] user:pw connection failed: ... FATAL:  database "x" does not exist` (also
+# "role is not permitted to log in", "too many clients"). A wrong password prints no FATAL text.
+# Without the reason a right password with a wrong `database` read as a wrong password.
+_PG_FATAL = "FATAL:"
 
 
 def build_verdict(records, returncode=None, unparsed_lines=0, stderr=""):
@@ -245,6 +254,8 @@ def build_verdict(records, returncode=None, unparsed_lines=0, stderr=""):
             codes = _FAIL_REASON_RE.findall(r.message)
             if codes:             # e.g. STATUS_ACCOUNT_LOCKED_OUT: was only in records[].message
                 failed["reason"] = codes[-1]     # the last one: a secret may contain STATUS_x
+            elif _PG_FATAL in r.message:
+                failed["reason"] = r.message.rpartition(_PG_FATAL)[2].strip()
             auth_failed.append(failed)
         if r.terminal:
             errors.append({
@@ -1073,20 +1084,37 @@ def parse_mssql_logins(text: str) -> list[dict]:
 _MSSQL_ROW_SEP_RE = re.compile(r"^-{3,}$")
 
 
+def _put_column(row: dict, name: str, value: str) -> None:
+    """Add a column to a query row; a name already in the row gets `_2`, `_3`... (`SELECT 1, 2`
+    names both columns `?column?`, and the second used to overwrite the first)."""
+    key, n = name, 2
+    while key in row:
+        key, n = f"{name}_{n}", n + 1
+    row[key] = value
+
+
 def parse_mssql_query(text: str) -> list[dict]:
     """Parse `nxc mssql -q <query>` (and `nxc psql -q`, same lines) into `{column: value}` rows.
 
     Rows are delimited by nxc's `--------------------` separator line. A first row with no
     separator before it (older nxc, which printed none) is still opened on its first value,
     so a single-row result parses either way; only multi-row results on pre-separator nxc
-    are ambiguous and collapse. An unnamed column (a bare value line, e.g. `SELECT
+    (before f7835c3b, 2026-10-11) are ambiguous and collapse into one row, each repeated
+    name taking `_2`, `_3`. An unnamed column (a bare value line, e.g. `SELECT
     @@version`) is keyed positionally as `column_N`. A value may itself contain `:` -- only
-    the first one splits key from value.
+    the first one splits key from value. Two columns with one name are kept as `name`,
+    `name_2`.
+
+    Rows are built per host (the HOST PORT of the line prefix): nxc's threads print several
+    hosts' lines interleaved, and one row used to take values from two hosts (psql_query on
+    two targets, 151 of 400 rows mixed, 2026-12-18). When more than one host answered, each
+    row starts with the `host` it came from.
     """
-    rows: list[dict] = []
-    current: dict | None = None
-    col = 0
-    for raw in (text or "").splitlines():
+    rows: list[tuple[tuple[str, str], dict]] = []
+    current: dict[tuple[str, str], dict] = {}
+    cols: dict[tuple[str, str], int] = {}
+    # nxc ends its lines with "\n" only: splitlines() also cut a value at U+0085, U+2028, \x1c...
+    for raw in (text or "").replace("\r\n", "\n").split("\n"):
         if not raw.strip():
             continue
         prefix = _PREFIX_RE.match(raw)
@@ -1098,22 +1126,29 @@ def parse_mssql_query(text: str) -> list[dict]:
             # they share the PROTO HOST PORT NAME prefix but are not result rows. A query
             # result set is highlight lines with no marker.
             continue
-        if _MSSQL_ROW_SEP_RE.match(payload):
-            current = {}
-            rows.append(current)
-            col = 0
-            continue
-        if current is None:          # first row on nxc builds that print no separator
-            current = {}
-            rows.append(current)
-            col = 0
-        col += 1
+        src = (prefix["host"], prefix["port"])
+        if _MSSQL_ROW_SEP_RE.match(payload) or src not in current:
+            # a separator opens a row; so does a first value on nxc builds that print none
+            current[src], cols[src] = {}, 0
+            rows.append((src, current[src]))
+            if _MSSQL_ROW_SEP_RE.match(payload):
+                continue
+        row = current[src]
+        cols[src] += 1
         key, sep, value = payload.partition(":")
         if sep:
-            current[key.strip()] = value.strip()
+            _put_column(row, key.strip(), value.strip())
         else:
-            current[f"column_{col}"] = payload
-    return rows
+            _put_column(row, f"column_{cols[src]}", payload)
+    if len({src for src, _ in rows}) < 2:
+        return [row for _, row in rows]
+    out = []
+    for (host, _port), row in rows:
+        tagged = {"host": host}
+        for k, v in row.items():
+            _put_column(tagged, k, v)          # a column named `host` becomes `host_2`
+        out.append(tagged)
+    return out
 
 
 # A RID-brute highlight-line payload (after the PROTO HOST PORT NAME prefix):

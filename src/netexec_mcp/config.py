@@ -130,7 +130,10 @@ def disk_state(path: str, folder: bool = False):
             for root, dirs, files in os.walk(path):
                 for name in dirs + files:
                     full = os.path.join(root, name)
-                    st = os.stat(full)
+                    try:
+                        st = os.lstat(full)   # a dangling link made the whole state None
+                    except OSError:           # an entry removed during the walk
+                        continue
                     state[os.path.relpath(full, path)] = (st.st_mtime_ns, st.st_size, st.st_ino)
             return state
         if not os.path.isfile(path):
@@ -148,8 +151,9 @@ def report_download(result: dict, cfg, path: str, was_rel: bool, *, folder: bool
     :func:`disk_state` of ``path`` taken before the call (download_target returns it): a file
     an earlier call left there, unchanged by this one, is not this call's download. Without
     that check a failed retrieval to a used path reported the old file (psql_get_file as a role
-    without the right, after a superuser had fetched the same file, 2026-12-18). In suggest
-    mode nothing ran, so ``saved_to`` is where the file would land."""
+    without the right, after a superuser had fetched the same file, 2026-12-18). It cannot tell
+    two calls apart that write the same path at the same time: each sees the file change.
+    In suggest mode nothing ran, so ``saved_to`` is where the file would land."""
     kind = "folder" if folder else "file"
     found = os.path.isdir(path) if folder else os.path.isfile(path)
     if not cfg.dry_run and not found:
@@ -164,7 +168,11 @@ def report_download(result: dict, cfg, path: str, was_rel: bool, *, folder: bool
                                    f"reason; the {kind} there is an earlier download.")
         return result
     result["saved_to"] = path
-    if not cfg.dry_run and not folder and os.path.getsize(path) == 0:
+    if not cfg.dry_run and result.get("timed_out"):
+        # nxc writes the file as it receives it: a timeout leaves part of it, over any earlier copy
+        result["download_note"] = (f"the call timed out, so the {kind} at {path} may be a partial "
+                                   "download: read records/stdout, and retry with a longer timeout.")
+    elif not cfg.dry_run and not folder and os.path.getsize(path) == 0:
         result["download_note"] = (f"{path} is empty. nxc creates the file before it downloads, "
                                    "so the transfer may have failed: read records/stdout.")
     if was_rel:

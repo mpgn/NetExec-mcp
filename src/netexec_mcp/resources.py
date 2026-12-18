@@ -291,6 +291,7 @@ def register(mcp, get_config) -> None:
             for r in rows:
                 dom = f"{r['domain']}\\" if r.get("domain") else ""
                 host = r.get("hostname") or r.get("ip") or r.get("host") or "?"
+                host += f":{r['port']}" if r.get("port") else ""    # psql only (workspace._PORT_KEYED_HOSTS)
                 out.append(f"- `{dom}{r.get('username')}` → **{host}**")
             out.append("")
         if not found:
@@ -318,6 +319,7 @@ def register(mcp, get_config) -> None:
             for r in rows:
                 dom = f"{r['domain']}\\" if r.get("domain") else ""
                 host = r.get("hostname") or r.get("ip") or r.get("host") or "?"
+                host += f":{r['port']}" if r.get("port") else ""    # psql only (workspace._PORT_KEYED_HOSTS)
                 shell = " (shell)" if r.get("shell") else ""
                 out.append(f"- `{dom}{r.get('username')}` → **{host}**{shell}")
             out.append("")
@@ -345,6 +347,8 @@ def register(mcp, get_config) -> None:
             for r in rows:
                 label = r.get("hostname") or r.get("host") or "?"
                 ip = r.get("ip") or r.get("host") or ""
+                if proto in ws._PORT_KEYED_HOSTS and r.get("port"):
+                    ip += f":{r['port']}"           # two PostgreSQL servers on one address
                 extra = " · ".join(x for x in (r.get("os"), r.get("domain")) if x)
                 out.append(f"- **{label}** {ip}{(' · ' + extra) if extra else ''}".rstrip())
             out.append("")

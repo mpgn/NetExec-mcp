@@ -75,7 +75,7 @@ def register(mcp, get_config) -> None:
         password: str | None = None,
         cred_id: int | None = None,
     ) -> dict:
-        """Fingerprint PostgreSQL servers and check a login (bare `nxc psql <targets>`).
+        """Fingerprint PostgreSQL and check a login (bare `nxc psql <targets>`).
 
         Without credentials: whether each target speaks PostgreSQL, its version range and
         whether it accepts TLS. With `username` + `password` (a database role, no domain):
@@ -109,7 +109,11 @@ def register(mcp, get_config) -> None:
 
         Result sets are parsed into a structured `rows` list (`{column: value}` per row, NULL
         as `NULL`); a statement with no result set prints its status (`[+] INSERT 0 1`).
-        A value spanning several lines keeps only its first line in `rows`.
+        Two columns with one name (`SELECT 1, 2`: both `?column?`) become `name`, `name_2`.
+        With several targets each row carries the `host` it came from. A value spanning
+        several lines does not parse: its first line goes into `rows` and the next lines
+        can read as other columns, so select such a value on one line (`replace(v, E'\n',
+        ' ')`) or read it in `stdout`.
         """
         if not query or not query.strip():
             raise ValueError("query is required for psql_query")
@@ -132,14 +136,15 @@ def register(mcp, get_config) -> None:
         password: str | None = None,
         cred_id: int | None = None,
     ) -> dict:
-        """Download a file from the database server (`--get-file <remote> <local>`).
+        """Download a file from the target via PostgreSQL (`--get-file <remote> <local>`).
 
-        Reads the file with `pg_read_binary_file`, so the role must be a superuser or hold
-        `pg_read_server_files`; otherwise nxc prints `permission denied`. `remote_path` is the
-        path on the server. `local_path` is OPTIONAL: a relative or omitted value lands under
-        the downloads dir (NXC_DOWNLOADS_DIR, default <nxc_home>/downloads), defaulting to the
-        remote basename; an absolute value is used verbatim. `saved_to` is the absolute path
-        of the file, or None when nothing was retrieved.
+        Reads the file with `pg_read_binary_file`. By default only a superuser may: another role
+        needs EXECUTE on that function and, for a path outside the data directory, membership
+        in PostgreSQL's built-in file-reading role; otherwise nxc prints `permission denied`.
+        `remote_path` is the remote file. `local_path` is OPTIONAL: a relative or omitted value
+        lands under the downloads dir (NXC_DOWNLOADS_DIR, default <nxc_home>/downloads),
+        defaulting to the remote basename; an absolute value is used verbatim. `saved_to` is
+        the absolute path of the file, or None when nothing was retrieved.
         LOOT-GATED (NXC_MODE=loot): read-only retrieval (no state change).
         """
         if not remote_path:
@@ -164,11 +169,11 @@ def register(mcp, get_config) -> None:
         password: str | None = None,
         cred_id: int | None = None,
     ) -> dict:
-        """Upload a file to the database server (`--put-file <local> <remote>`).
+        """Upload a file to the target via PostgreSQL (`--put-file <local> <remote>`).
 
-        Writes the file with `lo_export`, as the operating-system account the server runs
+        Writes the file with `lo_export`, as the operating-system account PostgreSQL runs
         as, so the role must be a superuser (or have been granted `lo_export`). `local_path` is the file on the nxc host;
-        `remote_path` the destination on the server. OFFENSIVE-GATED (NXC_MODE=full):
+        `remote_path` the remote destination. OFFENSIVE-GATED (NXC_MODE=full):
         writes to the remote filesystem.
         """
         if not local_path or not remote_path:

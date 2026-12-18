@@ -266,6 +266,8 @@ _NO_ANALOG_EXACT = frozenset({
     # command execution: the generic line sent agents hunting for a read-only lookalike
     # (wmi_exec -> wmi_enum_hosts after a refusal), which runs but does not answer
     "smb_exec", "winrm_exec", "wmi_exec", "mssql_exec", "ssh_exec", "rdp_exec",
+    # psql: no read-only tool runs a query or writes a file (psql_enum_hosts only logs in)
+    "psql_query", "psql_put_file",
 })
 
 
@@ -366,6 +368,9 @@ _LOGIN_FLAGS = {
     "smb": frozenset({"--ntds"}),
     "winrm": frozenset({"-x", "-X", "--sam", "--lsa", "--dpapi", "--put-file", "--get-file",
                         "--klist", "--klist-dump"}),
+    # nxc runs psql actions only after a login (connection.py: no null session for mssql and
+    # psql); without one the call printed the banner and came back "ok".
+    "psql": frozenset({"-q", "--get-file", "--put-file"}),
 }
 
 
