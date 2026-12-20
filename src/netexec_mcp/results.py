@@ -95,6 +95,35 @@ _TERMINAL_SIGNATURES = (
 # Requires the save VERB (no bare `.ccache` catch-all, which matched any line merely NAMING a
 # cache path -- incl. a failure line -- and falsely flipped a terminal error to "success").
 _TICKET_SAVED_RE = re.compile(r"sav(?:ed|ing)\b.*(?:\.ccache|\.kirbi|ticket)", re.I)
+# The success lines of the change-password module (nxc/modules/change-password.py, 7556e6e3):
+# "changed" (the account changes its own password), "reset" (an account with the right sets
+# another account's password) and "changed password hash" (NEWNTHASH). A changed password is a
+# real success although the login line before it failed: nxc runs this module, and only this
+# one, after the three login failures of _MUST_CHANGE_CODES (smb.py:542 and 609). Read as a
+# failure, a change that worked came back op_error "re-forge or use another credential"
+# (STATUS_PASSWORD_EXPIRED is terminal) or auth_failed, and the agent kept the old password.
+_PASSWORD_CHANGED_RE = re.compile(
+    r"^Successfully (?P<how>changed|reset) password(?P<hash> hash)? for '(?P<user>.+)'$")
+# Login failures that mean "right password, but it must be changed first".
+_MUST_CHANGE_CODES = frozenset({
+    "STATUS_PASSWORD_EXPIRED", "STATUS_PASSWORD_MUST_CHANGE", "STATUS_NOLOGON_WORKSTATION_TRUST_ACCOUNT",
+})
+
+
+def _settled_by_change(r, changed: set) -> bool:
+    """A must-change login failure of an account whose password was then changed on that host.
+
+    The account is read from the line's `DOMAIN\\user:` prefix, not with _user_from_message:
+    _AUTH_CRED_RE refuses a user with a space ("john smith", valid in AD), whose terminal
+    STATUS_PASSWORD_EXPIRED then stayed in `errors` next to the change (independent review,
+    2026-12-21)."""
+    if r.marker not in ("-", "!"):
+        return False
+    codes = _FAIL_REASON_RE.findall(r.message)
+    if not codes or codes[-1] not in _MUST_CHANGE_CODES:  # the last: a secret may contain STATUS_x
+        return False
+    who, sep, _ = r.message.partition(":")
+    return bool(sep) and (r.host, who.rpartition("\\")[2].casefold()) in changed
 
 
 def _auth_label(marker: str, message: str, pwn3d_label: str) -> str | None:
@@ -239,10 +268,22 @@ def build_verdict(records, returncode=None, unparsed_lines=0, stderr=""):
     host authenticates (a sibling ``[-]`` never buries a pwn), a ``(Guest)`` fallback is a
     guest_only (the credential is INVALID), a returncode-0 call with nothing is benign-empty
     (not a failure), and a known-terminal error is flagged so the agent does not retry it.
+    A saved ticket and a password changed by the change-password module are successes too.
     """
     authenticated, guest_only, auth_failed, errors = [], [], [], []
     ticket_saved = False
+    password_changed = []
     for r in records:
+        if r.marker == "+" and (m := _PASSWORD_CHANGED_RE.match(r.message)):
+            action = "hash_changed" if m["hash"] else m["how"]
+            password_changed.append({"host": r.host, "user": m["user"], "action": action})
+    # A must-change login failure of an account whose password the module then changed on that
+    # host is the state the change started from, not a failure: it is left out of auth_failed
+    # and errors, so it does not bury the change under op_error.
+    changed = {(p["host"], p["user"].rpartition("\\")[2].casefold()) for p in password_changed}
+    for r in records:
+        if changed and _settled_by_change(r, changed):
+            continue
         if r.auth == "pwned":
             authenticated.append({"host": r.host, "user": _user_from_message(r.message), "pwned": True})
         elif r.auth == "valid":
@@ -264,7 +305,7 @@ def build_verdict(records, returncode=None, unparsed_lines=0, stderr=""):
             })
         if r.marker == "+" and _TICKET_SAVED_RE.search(r.message):
             ticket_saved = True       # only a POSITIVE line saves a ticket, never a failure line
-    any_success = bool(authenticated) or ticket_saved
+    any_success = bool(authenticated) or ticket_saved or bool(password_changed)
     verdict = {
         "authenticated": authenticated,
         "guest_only": guest_only,
@@ -275,6 +316,8 @@ def build_verdict(records, returncode=None, unparsed_lines=0, stderr=""):
         "pwned": any(a.get("pwned") for a in authenticated),
         "empty": returncode == 0 and not records and unparsed_lines == 0 and not (stderr or "").strip(),
     }
+    if password_changed:              # only when there is one: every other result keeps its shape
+        verdict["password_changed"] = password_changed
     op_error = errors[0]["error_class"] if errors else None
     op_error_note = errors[0]["advice"] if errors else None
     if any_success:

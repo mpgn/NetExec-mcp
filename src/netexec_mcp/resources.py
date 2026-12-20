@@ -62,7 +62,13 @@ Read the call's top-level **`verdict`** instead of re-triaging records: it carri
 `authenticated` (with `pwned` per host), `guest_only`, `auth_failed`, `ticket_saved`,
 `any_success` and `empty` (an `auth_failed` entry carries the `reason` nxc printed, e.g.
 `STATUS_ACCOUNT_LOCKED_OUT`, when there is one), and a login record carries an `auth` tag
-(`pwned`/`guest_fallback`/`valid`). `outcome_class` summarises the call
+(`pwned`/`guest_fallback`/`valid`). When the `change-password` module changed a password, the
+verdict also has `password_changed` (`host`, `user`, `action`: `changed`/`reset`/`hash_changed`)
+and the call is a success, even when the login line before it failed because the password had
+to be changed (`STATUS_PASSWORD_EXPIRED`, `STATUS_PASSWORD_MUST_CHANGE`): the old secret no
+longer works, use the new one. After `hash_changed` the account must still change its password
+at the next logon (nxc prints a Note), so a login with the new hash fails with
+`STATUS_PASSWORD_MUST_CHANGE`. `outcome_class` summarises the call
 (`success`/`guest_only`/`auth_failed`/`op_error`/`benign_empty`/`ok`) — a call is a
 **success when ANY host authenticates**, even if sibling hosts failed, and a
 returncode-0 call with nothing is `benign_empty`, not a failure. When `op_error` is set
