@@ -224,6 +224,16 @@ async def run_async(
        `proc.wait()` is shielded. If the drains sat under the `wait_for`, its cancellation
        would kill them at the instant of expiry and every byte still in the pipe would be
        lost. Measured: 3.1 MB lost on a command that was still writing when it expired.
+
+    A CANCELLED call kills the group too, then re-raises. The MCP SDK cancels the tool's
+    scope when the client sends `notifications/cancelled` (the user stops the call, or the
+    client's own timeout is shorter than ours), and when the server's stdin closes or it
+    gets SIGINT mid-call. Before
+    2026-12-20 only the timeout killed: a cancel left nxc scanning on its own, with no
+    timeout left to stop it, even after the server exited (start_new_session). The kill is
+    synchronous on purpose: the SDK's cancellation is level-triggered (anyio), so every
+    later `await` in this call is cancelled again at once, and the drains are cancelled in
+    an inner `finally` for that reason.
     """
     proc = await asyncio.create_subprocess_exec(
         *argv,
@@ -254,12 +264,19 @@ async def run_async(
     except asyncio.TimeoutError:
         timed_out = True
         _kill_tree(proc)
+    except asyncio.CancelledError:
+        # The call was cancelled: nxc must not outlive it. See the docstring.
+        _kill_tree(proc)
+        raise
     finally:
-        # Both paths: let the drains reach EOF, under a hard bound. Whatever they have
-        # already put in `out`/`err` survives even if they are cancelled here.
-        await asyncio.wait(drains, timeout=_DRAIN_GRACE_S)
-        for d in drains:
-            d.cancel()
+        # Every path: let the drains reach EOF, under a hard bound. Whatever they have
+        # already put in `out`/`err` survives even if they are cancelled here. On a cancel
+        # this `await` is itself cancelled at once, hence the inner `finally`.
+        try:
+            await asyncio.wait(drains, timeout=_DRAIN_GRACE_S)
+        finally:
+            for d in drains:
+                d.cancel()
 
     return CommandResult(
         argv=list(argv),
@@ -794,7 +811,25 @@ async def execute(
     # A raw command that already passes its own --log keeps it.
     log_file = None if "--log" in argv else _new_log_file(config.log_dir, _current_tool.get())
     run_argv = [*argv, "--log", log_file] if log_file else argv
-    result = await run_async(run_argv, config.timeout, env=env, stdin_input=stdin_input)
+    try:
+        result = await run_async(run_argv, config.timeout, env=env, stdin_input=stdin_input)
+    except asyncio.CancelledError:
+        # Cancelled after the command was started (run_async killed it): it may have reached
+        # the targets, so the audit records it, shaped like a timeout. `cancelled` does not
+        # prove nxc sent anything: a cancel in the first instants kills the launcher before
+        # nxc starts. No `await` here.
+        write_audit(
+            config.audit_log,
+            {
+                **audit_base,
+                "outcome": "executed",
+                "returncode": None,
+                "timed_out": False,
+                "cancelled": True,
+                **({"log_file": log_file} if log_file else {}),
+            },
+        )
+        raise
     records = parse_markers(result.stdout, config.pwn3d_label)
     counts = dict(Counter(r.status for r in records))
     unparsed_lines = count_unmarked_lines(result.stdout)
